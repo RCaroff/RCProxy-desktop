@@ -1,0 +1,486 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		09C9859B7E41425C4818B9BE /* RCProxyCore in Frameworks */ = {isa = PBXBuildFile; productRef = E038CEA29583AB337BED7126 /* RCProxyCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CB10545F404AAB8D9CBF9094 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3CA3C7174ED6667C76E683E5 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 28E5179BE939CDCEC2D90ABE;
+			remoteInfo = RCProxyDesktop;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		F33F45B85A4A5DDCECFA6914 /* RCProxy Desktop.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "RCProxy Desktop.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F820207F1FE7434164FAA6BE /* RCProxyDesktopTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RCProxyDesktopTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		2DCDFE3679371778CE1EF73E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		9561F839F8EB158A2F0AA4BF /* RCProxyDesktop.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RCProxyDesktop.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		1C6E797544CAB3BD469E654B /* RCProxyDesktop */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RCProxyDesktop;
+			sourceTree = "<group>";
+		};
+		3B2B58564EA95FB4B5065D50 /* RCProxyDesktopTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RCProxyDesktopTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		063395442FA3D78E85B4F4D6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09C9859B7E41425C4818B9BE /* RCProxyCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		64A2F4470CE2652EA1B44F51 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		F73D0B7A9DE8EEFF5D3B54EE = {
+			isa = PBXGroup;
+			children = (
+				1C6E797544CAB3BD469E654B /* RCProxyDesktop */,
+				3B2B58564EA95FB4B5065D50 /* RCProxyDesktopTests */,
+				0E9D9DF235BD267F6D593861 /* Config */,
+				404A421E0155DAA88E56E793 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		404A421E0155DAA88E56E793 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F33F45B85A4A5DDCECFA6914 /* RCProxy Desktop.app */,
+				F820207F1FE7434164FAA6BE /* RCProxyDesktopTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0E9D9DF235BD267F6D593861 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				2DCDFE3679371778CE1EF73E /* Info.plist */,
+				9561F839F8EB158A2F0AA4BF /* RCProxyDesktop.entitlements */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		28E5179BE939CDCEC2D90ABE /* RCProxyDesktop */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F6B8AC17BC66EC09465F4EB4 /* Build configuration list for PBXNativeTarget "RCProxyDesktop" */;
+			buildPhases = (
+				63C89D9CC43AE4203265AAA2 /* Sources */,
+				063395442FA3D78E85B4F4D6 /* Frameworks */,
+				F76732C6147CC6128EFE459A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1C6E797544CAB3BD469E654B /* RCProxyDesktop */,
+			);
+			name = RCProxyDesktop;
+			packageProductDependencies = (
+				E038CEA29583AB337BED7126 /* RCProxyCore */,
+			);
+			productName = RCProxyDesktop;
+			productReference = F33F45B85A4A5DDCECFA6914 /* RCProxy Desktop.app */;
+			productType = "com.apple.product-type.application";
+		};
+		AF3D7D65E81093C9F7E95E52 /* RCProxyDesktopTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 69AD75F14CF2EFEB72BA2FAA /* Build configuration list for PBXNativeTarget "RCProxyDesktopTests" */;
+			buildPhases = (
+				3A12C1E55BBB742C36524AF5 /* Sources */,
+				64A2F4470CE2652EA1B44F51 /* Frameworks */,
+				D94C3C1446C050C758800EFD /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				16F21E44ADD81F397CC71144 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				3B2B58564EA95FB4B5065D50 /* RCProxyDesktopTests */,
+			);
+			name = RCProxyDesktopTests;
+			packageProductDependencies = (
+			);
+			productName = RCProxyDesktopTests;
+			productReference = F820207F1FE7434164FAA6BE /* RCProxyDesktopTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		3CA3C7174ED6667C76E683E5 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					28E5179BE939CDCEC2D90ABE = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					AF3D7D65E81093C9F7E95E52 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 28E5179BE939CDCEC2D90ABE;
+					};
+				};
+			};
+			buildConfigurationList = C8EAD7DE679F65C47F661AB3 /* Build configuration list for PBXProject "RCProxyDesktop" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = F73D0B7A9DE8EEFF5D3B54EE;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4B28FE4B55D030C4C56E9E1B /* XCLocalSwiftPackageReference "../RCProxy" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 404A421E0155DAA88E56E793 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				28E5179BE939CDCEC2D90ABE /* RCProxyDesktop */,
+				AF3D7D65E81093C9F7E95E52 /* RCProxyDesktopTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		F76732C6147CC6128EFE459A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D94C3C1446C050C758800EFD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		63C89D9CC43AE4203265AAA2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3A12C1E55BBB742C36524AF5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		16F21E44ADD81F397CC71144 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 28E5179BE939CDCEC2D90ABE /* RCProxyDesktop */;
+			targetProxy = CB10545F404AAB8D9CBF9094 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		269F58108CC105FDBA36BDED /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		B70A2D82EBDE4951B3C81EEC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		C0BB9CC572693986F760C4A9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/RCProxyDesktop.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = C2V3B4UWKU;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "RCProxy Desktop";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rcaroff.RCProxyDesktop;
+				PRODUCT_MODULE_NAME = RCProxyDesktop;
+				PRODUCT_NAME = "RCProxy Desktop";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		36C9C4DA85CE1AA585CEE9AB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Config/RCProxyDesktop.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = C2V3B4UWKU;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "RCProxy Desktop";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rcaroff.RCProxyDesktop;
+				PRODUCT_MODULE_NAME = RCProxyDesktop;
+				PRODUCT_NAME = "RCProxy Desktop";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		AC177B6BB0AD96011A1575E4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = C2V3B4UWKU;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rcaroff.RCProxyDesktopTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RCProxy Desktop.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RCProxy Desktop";
+			};
+			name = Debug;
+		};
+		F21CB2A81BCEFCC47699DAB8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = C2V3B4UWKU;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.rcaroff.RCProxyDesktopTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RCProxy Desktop.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RCProxy Desktop";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C8EAD7DE679F65C47F661AB3 /* Build configuration list for PBXProject "RCProxyDesktop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				269F58108CC105FDBA36BDED /* Debug */,
+				B70A2D82EBDE4951B3C81EEC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F6B8AC17BC66EC09465F4EB4 /* Build configuration list for PBXNativeTarget "RCProxyDesktop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C0BB9CC572693986F760C4A9 /* Debug */,
+				36C9C4DA85CE1AA585CEE9AB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		69AD75F14CF2EFEB72BA2FAA /* Build configuration list for PBXNativeTarget "RCProxyDesktopTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AC177B6BB0AD96011A1575E4 /* Debug */,
+				F21CB2A81BCEFCC47699DAB8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4B28FE4B55D030C4C56E9E1B /* XCLocalSwiftPackageReference "../RCProxy" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../RCProxy;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		E038CEA29583AB337BED7126 /* RCProxyCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4B28FE4B55D030C4C56E9E1B /* XCLocalSwiftPackageReference "../RCProxy" */;
+			productName = RCProxyCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 3CA3C7174ED6667C76E683E5 /* Project object */;
+}
