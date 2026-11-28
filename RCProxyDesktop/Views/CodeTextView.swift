@@ -42,6 +42,7 @@ struct CodeTextView: NSViewRepresentable {
         view.textView.delegate = context.coordinator
         context.coordinator.view = view
         context.coordinator.binding = binding
+        context.coordinator.lastHandedOver = text
         view.highlightsJSON = highlightsJSON
         view.setText(text)
         view.errorLine = errorLine
@@ -49,26 +50,82 @@ struct CodeTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: CodeEditorView, context: Context) {
-        context.coordinator.binding = binding
+        let coordinator = context.coordinator
+        coordinator.binding = binding
         view.highlightsJSON = highlightsJSON
-        if view.textView.string != text {
+        if coordinator.hasPendingText {
+            // Typed text not handed over yet: the binding is older than the view, unless it was changed
+            // from outside (a file reloaded or discarded), which wins.
+            if text != coordinator.lastHandedOver {
+                coordinator.cancelPendingText()
+                coordinator.lastHandedOver = text
+                view.setText(text)
+            }
+        } else if view.textView.string != text {
+            coordinator.lastHandedOver = text
             view.setText(text)
         }
         view.errorLine = errorLine
     }
 
+    /// Asks the editors to hand what was typed over to their bindings now, rather than after the pause.
+    static let commitPendingTextNotification = Notification.Name("CodeTextView.commitPendingText")
+
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         weak var view: CodeEditorView?
         var binding: Binding<String>?
+        /// The text last given to, or received from, the binding.
+        var lastHandedOver: String?
+        private var pendingText: Task<Void, Never>?
+        private var commitObserver: (any NSObjectProtocol)?
+
+        /// Below this length, the binding gets every keystroke; above, after a pause in the typing:
+        /// copying a large text into the binding at every keystroke makes the typing lag.
+        static let immediateLength = 100_000
+
+        var hasPendingText: Bool { pendingText != nil }
+
+        override init() {
+            super.init()
+            commitObserver = NotificationCenter.default.addObserver(
+                forName: CodeTextView.commitPendingTextNotification, object: nil, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handOver() }
+            }
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let view else { return }
             view.textDidChange()
-            let text = view.textView.string
-            if binding?.wrappedValue != text {
-                binding?.wrappedValue = text
+            guard binding != nil else { return }
+            if view.textView.textStorage?.length ?? 0 <= Self.immediateLength {
+                handOver()
+                return
             }
+            pendingText?.cancel()
+            pendingText = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                self?.handOver()
+            }
+        }
+
+        /// Gives the text of the view to the binding, now.
+        func handOver() {
+            pendingText?.cancel()
+            pendingText = nil
+            guard let view, let binding else { return }
+            let text = view.textView.string
+            lastHandedOver = text
+            if binding.wrappedValue != text {
+                binding.wrappedValue = text
+            }
+        }
+
+        func cancelPendingText() {
+            pendingText?.cancel()
+            pendingText = nil
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -216,11 +273,35 @@ final class CodeEditorView: NSView {
         } else {
             textView.scrollToBeginningOfDocument(nil)
         }
-        textDidChange()
+        pendingRefresh?.cancel()
+        refreshLinesAndColors()
     }
+
+    /// Above this length, lines and colors follow the typing after a pause rather than at every keystroke.
+    private static let deferredLength = 100_000
+    private var pendingRefresh: Task<Void, Never>?
 
     /// The characters changed: lines and colors have to follow.
     func textDidChange() {
+        textView.typingAttributes = baseAttributes
+        guard storage.length > Self.deferredLength else {
+            refreshLinesAndColors()
+            return
+        }
+        // Large texts: the characters typed show right away, in the plain color; numbers and colors
+        // are computed again once the typing pauses.
+        generation += 1
+        pendingHighlight?.cancel()
+        pendingRefresh?.cancel()
+        pendingRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.refreshLinesAndColors()
+        }
+    }
+
+    private func refreshLinesAndColors() {
+        pendingRefresh = nil
         let previousWidth = gutter.requiredWidth
         gutter.updateLines(for: textView.string)
         if gutter.requiredWidth != previousWidth {
@@ -235,18 +316,17 @@ final class CodeEditorView: NSView {
         pendingHighlight?.cancel()
         let text = textView.string
         let length = (text as NSString).length
-
-        storage.beginEditing()
-        storage.setAttributes(baseAttributes, range: NSRange(location: 0, length: length))
-        storage.endEditing()
         textView.typingAttributes = baseAttributes
 
-        guard highlightsJSON, length > 0, length <= JSONSyntax.maxHighlightedLength else { return }
+        guard highlightsJSON, length > 0, length <= JSONSyntax.maxHighlightedLength else {
+            resetColors(length: length)
+            return
+        }
 
         if length <= 200_000 {
             apply(JSONSyntax.tokens(in: text), expectedLength: length)
         } else {
-            // Large bodies: find the tokens away from the main thread, show the plain text meanwhile.
+            // Large bodies: find the tokens away from the main thread; the colors shown meanwhile stay.
             let generation = generation
             pendingHighlight = Task { [weak self] in
                 let tokens = await Task.detached(priority: .userInitiated) { JSONSyntax.tokens(in: text) }.value
@@ -256,9 +336,17 @@ final class CodeEditorView: NSView {
         }
     }
 
+    private func resetColors(length: Int) {
+        storage.beginEditing()
+        storage.setAttributes(baseAttributes, range: NSRange(location: 0, length: length))
+        storage.endEditing()
+    }
+
+    /// Resets the colors and applies the new ones in a single edit: one layout pass, not two.
     private func apply(_ tokens: [JSONSyntax.Token], expectedLength: Int) {
         guard storage.length == expectedLength else { return }
         storage.beginEditing()
+        storage.setAttributes(baseAttributes, range: NSRange(location: 0, length: expectedLength))
         for token in tokens where token.location + token.length <= expectedLength {
             storage.addAttribute(.foregroundColor, value: JSONSyntax.color(for: token.kind), range: NSRange(location: token.location, length: token.length))
         }

@@ -230,6 +230,17 @@ final class AppModel {
         }
     }
 
+    /// What the first active rule matching a request does to it, as the execution engine would apply it.
+    func noteFromActiveRules(for item: RequestItem) -> RecordNote? {
+        guard let rule = mocks.activeRules.first(where: { $0.matches(url: item.fullURL, method: item.method) }) else { return nil }
+        if rule.mocksResponse {
+            return .mocked(rule: rule.displayName)
+        }
+        let request = RemoteExecutionRequest(id: item.id, url: item.fullURL, method: item.method)
+        let sentTo = rule.applied(to: request).url
+        return .modified(rule: rule.displayName, sentTo: sentTo == item.fullURL ? nil : sentTo)
+    }
+
     func connectsAutomatically(_ device: DeviceSession) -> Bool {
         autoConnectIDs.contains(device.id)
     }
@@ -295,7 +306,13 @@ final class AppModel {
             device.model = info.model
 
         case .request(let item, let deviceID):
-            devices.first { $0.id == deviceID }?.upsert(item, limit: maxRequestsPerDevice)
+            guard let device = devices.first(where: { $0.id == deviceID }) else { return }
+            // A request this Mac did not run in this session (sent again after a relaunch of RCProxy
+            // Desktop, for instance): the active rules tell what was done to it.
+            if device.handsRequestsOver, device.note(for: item.id) == nil, let note = noteFromActiveRules(for: item) {
+                device.setNote(note, for: item.id)
+            }
+            device.upsert(item, limit: maxRequestsPerDevice)
 
         case .execute(let request, let deviceID):
             execute(request, deviceID: deviceID)

@@ -6,6 +6,7 @@
 + No proxy, no certificate, no Wi-Fi setup: the app sends its requests to the Mac by itself. Ideal for Apple TV.
 + Requests show up in real time, while they are still in flight.
 + Sortable table, search, success / errors filter.
++ The detail beside the requests, or below them (⌥⌘L).
 + Query parameters, headers and bodies of each request.
 + Collapsible JSON tree with search, or raw text.
 + Copy as cURL, copy or save any body, copy any value.
@@ -45,19 +46,39 @@ Select a request and choose **Edit and Resend…** (⌘R, toolbar or contextual 
 ### Mocks
 With an app embedding RCProxy 4.1, a connected RCProxy Desktop *runs* the requests of the app: the app hands each request over to the Mac, which performs it and sends the response back. The status bar says “Requests run on this Mac”.
 
-That is what the rules of the **Mocks** window (⇧⌘M) work on. A rule picks requests by domain or by URL (starts with, contains, is), optionally by method, and then:
+That is what the rules of the **Mocks** window (⇧⌘M) work on. A rule picks requests by **base URL** and **path**, optionally by method, and then:
 + **mocks the response**: status, headers, body and delay. The app receives it and nothing is sent to the server;
 + and/or **modifies the request** before it is sent: another host (`staging.example.com`, `http://localhost:8080`) or a whole other URL, headers to set or remove, another body.
 
++ **Base URL**: a host, with an optional scheme and port: `api.example.com`, `https://localhost:8080`. `*` stands for any characters: `*.example.com` covers every environment (`api.example.com`, `api-qa.example.com`…), `*` alone any host. Without a scheme, `http` and `https` both match.
++ **Path**: `/v1/home`, matched as a whole. `*` stands for any characters but `/`, `**` for anything (`/api/**`). Empty: every path.
++ The query is ignored. The editor shows the URL being mocked, and how many logged requests it matches; the buttons next to both fields pick a host (or its every-environment form) and a path among the logged requests.
+
 The first enabled rule that matches wins; drag the rules to reorder them. **Create Mock…** (⌥⌘M) on a request starts a rule from its response. Mocked and modified requests are marked in the list, and the detail says which rule applied. The **Activate mocks** switch, at the top of the window, turns every rule off at once.
 
-#### Bodies are JSON files
-The body of a mock is always a file of `~/.rcproxydesktop/bodies`. Either you bring an existing one with **Import File…** (it is copied there, the original is left untouched), or you just type: a file is created there, and saved as you go. The editor is the same as for the bodies of the requests: **Text** with colors and line numbers, **Tree** to check what the JSON parses to, and the place where it stops being valid.
+#### Bodies and headers are JSON files
+The body and the headers of a mock are files, in a folder that follows the URL of the rule:
 
-The file is read for each request: edit it in any other app, and the next request gets the new content. When a rule points at a file that is not there, the rule shows a warning, its body says so, and buttons let you import the file again or create it.
+```
+~/.rcproxydesktop/
+├── mocks.json                          the rules
+└── mocks/
+    ├── api.example.com/v1/home/
+    │   ├── response-body.json          the body of the mocked response
+    │   └── response-headers.json       its headers
+    └── *.example.com/v1/home/
+        └── request-body.json           the body sent instead of the one of the app
+```
+
++ **Body**: bring an existing file with **Import File…** (it is copied there, the original is left untouched), or type it and save it with **Save** (⌘S); the first save creates the file. Closing the window (or quitting) with unsaved changes asks whether to save them, discard them, or go back to editing. The handle under the editor makes it taller, and the ⤢ button opens it in a window of its own, to size at will. The editor is the same as for the bodies of the requests: **Text** with colors and line numbers, **Tree** to check what the JSON parses to, and the place where it stops being valid.
++ **Headers**: a JSON object, a header per member (`{ "Content-Type": "application/json" }`). They are edited in the window as a list, saved as you type. **Import File…** and the magnifier (show in Finder) work for them too.
++ When the base URL or the path changes, the files move with it. Two rules of the same URL get `response-body.json` and `response-body-2.json`.
++ The files are read for each request: edit them in any other app, and the next request gets the new content. When a rule points at a file that is not there (or not valid), the rule shows a warning, and buttons let you import the file again or create it.
 
 #### The configuration file
 The rules live in a JSON file, `mocks.json`, saved at every change. By default it is `~/.rcproxydesktop/mocks.json`; **Configuration ▸ Show in Finder** takes you there. You can edit it by hand: RCProxy Desktop reads it again as soon as it changes (and tells you where the JSON is wrong if it is).
+
+The configuration holds the rules only: the bodies and the headers of the responses are not written in it, the rules point at their files.
 
 ```json
 {
@@ -66,43 +87,45 @@ The rules live in a JSON file, `mocks.json`, saved at every change. By default i
     {
       "name": "Home, empty",
       "enabled": true,
-      "match": "urlPrefix",
-      "pattern": "https://api.example.com/v3/home",
+      "baseURL": "*.example.com",
+      "path": "/v1/home",
       "method": "GET",
       "response": {
         "status": 200,
         "delay": 0,
-        "headers": { "Content-Type": "application/json" },
-        "body": "bodies/home-empty.json"
+        "headers": "mocks/*.example.com/v1/home/response-headers.json",
+        "body": "mocks/*.example.com/v1/home/response-body.json"
       }
     },
     {
       "name": "Staging",
-      "match": "domain",
-      "pattern": "api.example.com",
+      "baseURL": "api.example.com",
       "request": {
         "host": "staging.example.com",
         "headers": { "X-Env": "staging", "Authorization": "" },
         "replaceBody": true,
-        "body": "bodies/staging-request.json"
+        "body": "mocks/api.example.com/request-body.json"
       }
     }
   ]
 }
 ```
 
-+ `match` is `domain`, `urlPrefix`, `urlContains` or `urlExact`; without `method`, any method matches.
-+ A `response` section mocks the response, a `request` section modifies the request; `"enabled": false` in a section keeps it without applying it. In the request headers, an empty value removes the header.
-+ `body` is the path of a JSON file: relative to the configuration file, absolute, or starting with `~`.
++ Without `path`, every path matches; without `method`, any method.
++ A `response` section mocks the response, a `request` section modifies the request; `"enabled": false` in a section keeps it without applying it.
++ `body` and the `headers` of a `response` are paths of JSON files: relative to the configuration file, absolute, or starting with `~`.
++ The `headers` of a `response` may also be written as an object right in the configuration (by hand, or by an older version of RCProxy Desktop): they are moved to their own file as soon as the configuration is read, once the rule has a base URL.
++ The `headers` of a `request` stay in the configuration, as an object: an empty value removes the header from the request.
++ Rules written with `match` and `pattern` (RCProxy Desktop before the base URL) are converted, and their bodies move to the `mocks` folder.
 + Everything but `rules` is optional, and unknown keys are ignored.
 
 To share mocks with your team, from the **Configuration** menu:
-+ **Export…** writes the configuration and a copy of every body to a folder, ready to be sent or committed;
++ **Export…** writes the configuration and a copy of every body and headers file to a folder, ready to be sent or committed;
 + **Open Configuration…** works on another configuration file from then on, for instance the one of a shared repository: its rules replace the ones displayed, and your changes are saved to it;
-+ **Import Rules…** adds the rules of another configuration file to the current ones, and copies their bodies to `~/.rcproxydesktop/bodies`;
++ **Import Rules…** adds the rules of another configuration file to the current ones, and copies their files to the folders of their URLs;
 + **New Configuration…** starts an empty configuration file, in `~/.rcproxydesktop` unless you pick another folder, to keep several sets of mocks.
 
-Everything is kept in `~/.rcproxydesktop` by default: the configuration files at its root, the bodies (created or imported) in `bodies`. A configuration opened from another folder keeps its bodies in the `bodies` folder next to it.
+Everything is kept in `~/.rcproxydesktop` by default: the configuration files at its root, the bodies and headers (created or imported) in `mocks`. A configuration opened from another folder keeps its files in the `mocks` folder next to it.
 
 Good to know:
 + the requests leave from the Mac: its network applies (VPN, proxy, IP address), not the one of the device;
@@ -116,11 +139,12 @@ Good to know:
 | ⌘1 / ⌘2 / ⌘3 | Show all / success only / errors only |
 | ⇧⌘C | Copy the selected request as cURL |
 | ⇧⌘U | Copy the URL of the selected request |
-| ⌘S | Save the response body |
+| ⌘S | Save the response body of the selected request; in the Mocks window or a body window, save the body being edited |
 | ⌘R | Edit the selected request and send it again |
 | ⌥⌘M | Create a mock from the selected request |
 | ⇧⌘M | Open the Mocks window |
 | ⇧⌘D | Connect or disconnect the selected device |
+| ⌥⌘L | Show the detail beside the requests, or below them (also in the toolbar) |
 | ← / → | Collapse / expand the selected JSON node |
 | ⌥-click on a chevron | Expand or collapse a whole subtree |
 | ⌘F | Find in the raw text of a body |

@@ -36,43 +36,21 @@ extension [HeaderField] {
     }
 }
 
-/// What to do with the requests of the apps that match a URL or a domain: modify them before they
+/// What to do with the requests of the apps that match a base URL and a path: modify them before they
 /// are sent, or answer them from this Mac without sending anything.
 ///
 /// Bodies are not part of the rule: they live in JSON files, and the rule holds their paths.
 struct MockRule: Hashable, Identifiable, Sendable {
 
-    enum MatchKind: String, CaseIterable, Identifiable, Sendable {
-        case domain, urlPrefix, urlContains, urlExact
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .domain: return "Domain"
-            case .urlPrefix: return "URL starts with"
-            case .urlContains: return "URL contains"
-            case .urlExact: return "URL is"
-            }
-        }
-
-        var placeholder: String {
-            switch self {
-            case .domain: return "api.example.com"
-            case .urlPrefix: return "https://api.example.com/v3/users"
-            case .urlContains: return "/v3/users"
-            case .urlExact: return "https://api.example.com/v3/users?page=1"
-            }
-        }
-    }
-
     var id = UUID()
     var name = ""
     var isEnabled = true
 
-    // Which requests.
-    var matchKind: MatchKind = .domain
-    var pattern = ""
+    // Which requests: see `URLPattern`.
+    /// `api.example.com`, `*.example.com`, `https://localhost:8080`…
+    var baseURL = ""
+    /// `/v1/home`. Empty: every path.
+    var path = ""
     /// Empty: any method.
     var method = ""
 
@@ -92,15 +70,24 @@ struct MockRule: Hashable, Identifiable, Sendable {
     // Response.
     var mocksResponse = false
     var statusCode = 200
+    /// Read from, and saved to, the JSON file at `responseHeadersPath` when the rule has one.
     var responseHeaders: [HeaderField] = [HeaderField(name: "Content-Type", value: "application/json")]
+    /// Path of the JSON file holding the headers of the mocked response (an object, a header per member),
+    /// written like the paths of the bodies. Empty: the headers are written in the configuration file.
+    var responseHeadersPath = ""
     /// Path of the JSON file holding the body of the mocked response. Empty: an empty body.
     var responseBodyPath = ""
     var delayMilliseconds = 0
 
+    var urlPattern: URLPattern {
+        URLPattern(baseURL: baseURL, path: path)
+    }
+
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if !trimmed.isEmpty { return trimmed }
-        return pattern.isEmpty ? "New rule" : pattern
+        let preview = urlPattern.preview
+        return preview.isEmpty ? "New rule" : preview
     }
 
     /// A rule that neither modifies nor answers does nothing.
@@ -110,7 +97,8 @@ struct MockRule: Hashable, Identifiable, Sendable {
         var parts: [String] = []
         if mocksResponse { parts.append("answers \(statusCode)") }
         if modifiesRequest { parts.append("modifies the request") }
-        let target = pattern.isEmpty ? "nothing yet" : "\(matchKind.title.lowercased()) \(pattern)"
+        let preview = urlPattern.preview
+        let target = preview.isEmpty ? "nothing yet" : preview
         return ([method.isEmpty ? nil : method.uppercased(), target].compactMap { $0 } + (parts.isEmpty ? ["no effect"] : parts))
             .joined(separator: " · ")
     }
@@ -118,31 +106,32 @@ struct MockRule: Hashable, Identifiable, Sendable {
     // MARK: Matching
 
     func matches(url: String, method requestMethod: String) -> Bool {
-        let pattern = pattern.trimmingCharacters(in: .whitespaces)
-        guard !pattern.isEmpty else { return false }
         let wanted = method.trimmingCharacters(in: .whitespaces)
         if !wanted.isEmpty, wanted.caseInsensitiveCompare(requestMethod) != .orderedSame { return false }
-
-        switch matchKind {
-        case .domain:
-            guard let host = URLComponents(string: url)?.host?.lowercased() else { return false }
-            let domain = Self.host(in: pattern)
-            return !domain.isEmpty && (host == domain || host.hasSuffix("." + domain))
-        case .urlPrefix:
-            return url.lowercased().hasPrefix(pattern.lowercased())
-        case .urlContains:
-            return url.lowercased().contains(pattern.lowercased())
-        case .urlExact:
-            return url == pattern
-        }
+        return urlPattern.matches(url)
     }
 
-    /// `https://API.example.com:443/path` → `api.example.com`
-    private static func host(in pattern: String) -> String {
-        var host = pattern.lowercased()
-        if let range = host.range(of: "://") { host = String(host[range.upperBound...]) }
-        if let end = host.firstIndex(where: { $0 == "/" || $0 == ":" || $0 == "?" }) { host = String(host[..<end]) }
-        return host.hasPrefix("*.") ? String(host.dropFirst(2)) : host
+    /// The base URL and the path of the rules written before they were split: a match kind and a pattern.
+    static func legacyTarget(match: String?, pattern: String) -> (baseURL: String, path: String) {
+        let pattern = pattern.trimmingCharacters(in: .whitespaces)
+        guard !pattern.isEmpty else { return ("", "") }
+        switch match {
+        case "urlContains":
+            // Anywhere in the URL: the closest is anywhere in the path, on any host.
+            return ("*", "**" + (pattern.hasPrefix("/") ? "" : "/") + pattern + "**")
+        case "urlPrefix", "urlExact":
+            guard let components = URLComponents(string: pattern.contains("://") ? pattern : "https://" + pattern),
+                  let host = components.host else { return (pattern, "") }
+            let scheme = pattern.contains("://") ? (components.scheme.map { "\($0)://" } ?? "") : ""
+            let port = components.port.map { ":\($0)" } ?? ""
+            return (scheme + host + port, components.path)
+        default:
+            // A domain used to cover its subdomains too.
+            var host = pattern.lowercased()
+            if let range = host.range(of: "://") { host = String(host[range.upperBound...]) }
+            if let end = host.firstIndex(where: { $0 == "/" || $0 == "?" }) { host = String(host[..<end]) }
+            return (host, "")
+        }
     }
 
     // MARK: Effects
@@ -197,12 +186,9 @@ struct MockRule: Hashable, Identifiable, Sendable {
     /// by the store, which then sets `responseBodyPath`.
     init(mocking item: RequestItem) {
         let components = URLComponents(string: item.fullURL)
-        // Query parameters often change from one call to the next (timestamps, pages): match the path.
-        var base = components
-        base?.query = nil
-        base?.fragment = nil
-        matchKind = .urlPrefix
-        pattern = base?.string ?? item.fullURL
+        // The query is ignored: parameters often change from one call to the next (timestamps, pages).
+        baseURL = (components?.host ?? "") + (components?.port.map { ":\($0)" } ?? "")
+        path = components?.path ?? ""
         method = item.method
         name = "\(item.method) \(components?.path ?? item.fullURL)"
         mocksResponse = true

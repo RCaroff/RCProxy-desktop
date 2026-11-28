@@ -35,6 +35,8 @@ struct RequestsView: View {
         .searchable(text: $model.searchText, placement: .toolbar, prompt: "Filter requests")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                RequestsLayoutPicker()
+
                 Picker("Status", selection: $model.statusFilter) {
                     ForEach(StatusFilter.allCases) { filter in
                         Text(filter.title).tag(filter)
@@ -46,7 +48,14 @@ struct RequestsView: View {
                 Button {
                     openWindow(id: "mocks")
                 } label: {
-                    Label("Mocks", systemImage: model.mocks.activeRules.isEmpty ? "theatermasks" : "theatermasks.fill")
+                    // Orange while mocks apply: the responses the app gets may not come from the server.
+                    let isMocking = !model.mocks.activeRules.isEmpty
+                    Label {
+                        Text("Mocks")
+                    } icon: {
+                        Image(systemName: isMocking ? "theatermasks.fill" : "theatermasks")
+                            .foregroundStyle(isMocking ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.primary))
+                    }
                 }
                 .help(mocksHelp)
 
@@ -369,10 +378,8 @@ private struct StatusBar: View {
         }
     }
 
-    /// Apps embedding RCProxy 4.1 or later hand their requests over to this Mac.
     private var runsRequests: Bool {
-        guard let version = device.info?.libraryVersion else { return true }
-        return version.compare("4.1", options: .numeric) != .orderedAscending
+        device.handsRequestsOver
     }
 
     private var executionText: String {

@@ -11,15 +11,15 @@
 //            "id": "6F1C…",
 //            "name": "Home, empty",
 //            "enabled": true,
-//            "match": "urlPrefix",            // domain, urlPrefix, urlContains or urlExact
-//            "pattern": "https://api.example.com/v3/home",
+//            "baseURL": "*.example.com",          // a host, optionally with a scheme and a port; `*` for any characters
+//            "path": "/v1/home",    // optional: every path without it; `*` a segment, `**` anything
 //            "method": "GET",                 // optional: any method without it
 //            "response": {                    // optional: mocks the response
 //              "enabled": true,
 //              "status": 200,
 //              "delay": 0,                    // milliseconds
-//              "headers": { "Content-Type": "application/json" },
-//              "body": "bodies/home-empty.json"
+//              "headers": "mocks/*.example.com/v1/home/response-headers.json",
+//              "body": "mocks/*.example.com/v1/home/response-body.json"
 //            },
 //            "request": {                     // optional: modifies the request before it is sent
 //              "enabled": true,
@@ -27,14 +27,18 @@
 //              "url": "",
 //              "headers": { "X-Env": "staging", "Authorization": "" },
 //              "replaceBody": true,
-//              "body": "bodies/home-request.json"
+//              "body": "mocks/*.example.com/v1/home/request-body.json"
 //            }
 //          }
 //        ]
 //      }
 //
 //  Bodies are paths of JSON files: relative to the configuration file, absolute, or starting with `~`.
-//  Every key but `rules` is optional, and unknown keys are ignored.
+//  The headers of a response too: a JSON object, a header per member. They may also be written in the
+//  configuration file itself, as an object (`"headers": { "Content-Type": "application/json" }`).
+//  The app keeps them in a `mocks` folder next to the configuration, in folders that follow the URL.
+//  Every key but `rules` is optional, and unknown keys are ignored. Rules written with `match` and
+//  `pattern` (before the base URL and the path) are converted.
 //
 
 import Foundation
@@ -66,16 +70,19 @@ enum MockConfigFile {
             JSONMember(key: "id", value: .string(rule.id.uuidString)),
             JSONMember(key: "name", value: .string(rule.name)),
             JSONMember(key: "enabled", value: .bool(rule.isEnabled)),
-            JSONMember(key: "match", value: .string(rule.matchKind.rawValue)),
-            JSONMember(key: "pattern", value: .string(rule.pattern))
+            JSONMember(key: "baseURL", value: .string(rule.baseURL))
         ]
+        if !rule.path.isEmpty {
+            members.append(JSONMember(key: "path", value: .string(rule.path)))
+        }
         if !rule.method.isEmpty {
             members.append(JSONMember(key: "method", value: .string(rule.method)))
         }
 
         // Sections that were never touched are left out, so that the file stays short.
         let hasResponse = rule.mocksResponse || rule.statusCode != pristine.statusCode || rule.delayMilliseconds != 0
-            || !rule.responseBodyPath.isEmpty || rule.responseHeaders.dictionary != pristine.responseHeaders.dictionary
+            || !rule.responseBodyPath.isEmpty || !rule.responseHeadersPath.isEmpty
+            || rule.responseHeaders.dictionary != pristine.responseHeaders.dictionary
         if hasResponse {
             var response = [
                 JSONMember(key: "enabled", value: .bool(rule.mocksResponse)),
@@ -84,7 +91,11 @@ enum MockConfigFile {
             if rule.delayMilliseconds != 0 {
                 response.append(JSONMember(key: "delay", value: .number(String(rule.delayMilliseconds))))
             }
-            response.append(JSONMember(key: "headers", value: encode(rule.responseHeaders)))
+            // The headers are in their own file, when the rule has one.
+            response.append(JSONMember(
+                key: "headers",
+                value: rule.responseHeadersPath.isEmpty ? encode(rule.responseHeaders) : .string(rule.responseHeadersPath)
+            ))
             if !rule.responseBodyPath.isEmpty {
                 response.append(JSONMember(key: "body", value: .string(rule.responseBodyPath)))
             }
@@ -153,15 +164,25 @@ enum MockConfigFile {
         rule.id = value.member("id")?.text.flatMap(UUID.init(uuidString:)) ?? UUID()
         rule.name = value.member("name")?.text ?? ""
         rule.isEnabled = value.member("enabled")?.flag ?? true
-        rule.matchKind = value.member("match")?.text.flatMap(MockRule.MatchKind.init(rawValue:)) ?? .domain
-        rule.pattern = value.member("pattern")?.text ?? ""
+        if let baseURL = value.member("baseURL")?.text {
+            rule.baseURL = baseURL
+            rule.path = value.member("path")?.text ?? ""
+        } else {
+            let target = MockRule.legacyTarget(match: value.member("match")?.text, pattern: value.member("pattern")?.text ?? "")
+            rule.baseURL = target.baseURL
+            rule.path = target.path
+        }
         rule.method = value.member("method")?.text ?? ""
 
         if let response = value.member("response"), case .object = response {
             rule.mocksResponse = response.member("enabled")?.flag ?? true
             rule.statusCode = response.member("status")?.integer ?? rule.statusCode
             rule.delayMilliseconds = max(0, response.member("delay")?.integer ?? 0)
-            if let headers = response.member("headers") {
+            if let path = response.member("headers")?.text {
+                // Read from the file by the store.
+                rule.responseHeadersPath = path
+                rule.responseHeaders = []
+            } else if let headers = response.member("headers") {
                 rule.responseHeaders = decodeHeaders(headers)
             }
             rule.responseBodyPath = response.member("body")?.text ?? ""
@@ -178,6 +199,29 @@ enum MockConfigFile {
             rule.replacesRequestBody = request.member("replaceBody")?.flag ?? !rule.requestBodyPath.isEmpty
         }
         return rule
+    }
+
+    // MARK: Headers files
+
+    /// The content of a headers file: an object, a header per member, in order.
+    static func headersFileContent(_ headers: [HeaderField]) -> String {
+        encode(headers).serialized() + "\n"
+    }
+
+    /// Reads a headers file. Fails when it is not JSON, or not an object.
+    static func decodeHeadersFile(_ data: Data) throws -> [HeaderField] {
+        let value: JSONValue
+        do {
+            value = try JSONValue(data: data)
+        } catch let error as JSONParseError {
+            let text = String(decoding: data, as: UTF8.self)
+            let position = JSONSyntax.position(ofByteOffset: error.offset, in: text)
+            throw ReadError(message: "Not valid JSON: \(error.message), line \(position.line), column \(position.column).")
+        }
+        guard case .object = value else {
+            throw ReadError(message: "The headers have to be a JSON object: { \"Content-Type\": \"application/json\" }.")
+        }
+        return decodeHeaders(value)
     }
 
     private static func decodeHeaders(_ value: JSONValue) -> [HeaderField] {

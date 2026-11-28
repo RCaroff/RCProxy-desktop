@@ -7,10 +7,10 @@ import AppKit
 import Foundation
 import Observation
 
-/// The body of a rule while it is displayed: the text of its JSON file, saved as it is typed.
+/// The body of a rule while it is displayed: the text of its JSON file, saved on demand (Save, ⌘S).
 ///
-/// A rule without file gets one, next to the configuration file, with the first characters typed.
-/// Changes made to the file in another app show up here.
+/// A rule without file gets one, in the folder of its URL, at the first save. Changes made to the file in
+/// another app show up here, as long as nothing typed here is waiting to be saved.
 @MainActor
 @Observable
 final class MockBodyDocument {
@@ -26,13 +26,14 @@ final class MockBodyDocument {
 
     var text = "" {
         didSet {
-            guard text != oldValue, !isLoading else { return }
-            isDirty = true
-            scheduleSave()
+            guard !isLoading, text != oldValue else { return }
+            hasChanges = true
         }
     }
     private(set) var state: State = .noFile
     private(set) var saveError: String?
+    /// Something was typed since the file was read or saved.
+    private(set) var hasChanges = false
 
     @ObservationIgnored private weak var store: MockStore?
     @ObservationIgnored private var ruleID = UUID()
@@ -41,23 +42,29 @@ final class MockBodyDocument {
     @ObservationIgnored private var fileURL: URL?
     @ObservationIgnored private var signature: FileSignature?
     @ObservationIgnored private var isLoading = false
-    @ObservationIgnored private var isDirty = false
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
-    @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var moveObserver: (any NSObjectProtocol)?
 
-    /// How long after the last keystroke the file is written.
-    static let saveDelay: Duration = .milliseconds(400)
+    /// Every document alive, to find the unsaved ones when the app quits.
+    @ObservationIgnored static let live = NSHashTable<MockBodyDocument>.weakObjects()
+
+    init() {
+        Self.live.add(self)
+    }
+
+    static var unsaved: [MockBodyDocument] {
+        live.allObjects.filter(\.hasChanges)
+    }
 
     func attach(to store: MockStore, ruleID: MockRule.ID, kind: MockStore.BodyKind) {
         self.store = store
         self.ruleID = ruleID
         self.kind = kind
-        if terminationObserver == nil {
-            // Nothing typed is lost when the app quits within the save delay.
-            terminationObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        if moveObserver == nil {
+            // The file is about to follow a new URL: what was typed goes into it before it moves.
+            moveObserver = NotificationCenter.default.addObserver(
+                forName: MockStore.bodiesWillMove, object: store, queue: nil
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.flush() }
+                MainActor.assumeIsolated { self?.save() }
             }
         }
     }
@@ -69,8 +76,6 @@ final class MockBodyDocument {
         let url = store.bodies.url(for: path)
         if url == fileURL, state == .loaded || (url == nil && state == .noFile) { return }
 
-        // Text typed for the previous file goes to that file.
-        flush()
         fileURL = url
         signature = nil
         saveError = nil
@@ -108,12 +113,12 @@ final class MockBodyDocument {
         isLoading = true
         text = newText
         isLoading = false
-        isDirty = false
+        hasChanges = false
     }
 
     /// Reads the file again when it was changed, created or deleted outside of the app.
     func reloadIfChanged() {
-        guard !isDirty, let fileURL else { return }
+        guard !hasChanges, let fileURL else { return }
         let current = FileSignature(fileURL)
         switch state {
         case .missing, .failed:
@@ -130,7 +135,7 @@ final class MockBodyDocument {
         }
     }
 
-    /// Creates the file the rule points at, empty. Falls back to a new file next to the configuration.
+    /// Creates the file the rule points at, empty. Falls back to a new file in the folder of the URL.
     func createMissingFile() {
         guard let store else { return }
         do {
@@ -150,21 +155,11 @@ final class MockBodyDocument {
         }
     }
 
-    private func scheduleSave() {
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.saveDelay)
-            guard !Task.isCancelled else { return }
-            self?.flush()
-        }
-    }
-
-    /// Writes what was typed, now.
-    func flush() {
-        saveTask?.cancel()
-        saveTask = nil
-        guard isDirty, let store else { return }
-        isDirty = false
+    /// Writes what was typed. Does nothing when nothing changed.
+    func save() {
+        // The editors hand large texts over after a pause in the typing: get the latest one.
+        NotificationCenter.default.post(name: CodeTextView.commitPendingTextNotification, object: nil)
+        guard hasChanges, let store else { return }
         do {
             if let fileURL {
                 guard state == .loaded else { return }
@@ -172,15 +167,68 @@ final class MockBodyDocument {
                 signature = FileSignature(fileURL)
             } else {
                 // No file yet: nothing to create for an empty body.
-                guard !text.isEmpty else { return }
+                guard !text.isEmpty else {
+                    hasChanges = false
+                    return
+                }
                 let path = try store.createBodyFile(for: ruleID, kind: kind, text: text)
                 fileURL = store.bodies.url(for: path)
                 signature = fileURL.flatMap(FileSignature.init)
                 state = .loaded
             }
+            hasChanges = false
             saveError = nil
         } catch {
             saveError = "Could not save the file: \(error.localizedDescription)"
         }
+    }
+
+    /// Forgets what was typed: back to the content of the file.
+    func discard() {
+        NotificationCenter.default.post(name: CodeTextView.commitPendingTextNotification, object: nil)
+        guard hasChanges else { return }
+        if let fileURL {
+            read(fileURL)
+        } else {
+            setText("")
+        }
+        saveError = nil
+    }
+
+    /// Kept for the callers that only need what was typed to be on disk.
+    func flush() {
+        save()
+    }
+}
+
+/// The body documents shown in a window: what Save (⌘S) saves, and what closing the window asks about.
+@MainActor
+@Observable
+final class MockDocumentGroup {
+    @ObservationIgnored private let documents = NSHashTable<MockBodyDocument>.weakObjects()
+    /// Bumped when documents come and go, so that `hasChanges` is observed again.
+    private var revision = 0
+
+    func add(_ document: MockBodyDocument) {
+        documents.add(document)
+        revision += 1
+    }
+
+    func remove(_ document: MockBodyDocument) {
+        documents.remove(document)
+        revision += 1
+    }
+
+    var hasChanges: Bool {
+        _ = revision
+        return documents.allObjects.contains(where: \.hasChanges)
+    }
+
+    func saveAll() {
+        documents.allObjects.forEach { $0.save() }
+    }
+
+    func discardAll() {
+        documents.allObjects.forEach { $0.discard() }
     }
 }

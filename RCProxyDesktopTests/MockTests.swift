@@ -6,42 +6,120 @@ import RCProxyCore
 @MainActor
 final class MockRuleTests: XCTestCase {
 
-    private func rule(_ kind: MockRule.MatchKind, _ pattern: String, method: String = "") -> MockRule {
+    private func rule(_ baseURL: String, _ path: String = "", method: String = "") -> MockRule {
         var rule = MockRule()
-        rule.matchKind = kind
-        rule.pattern = pattern
+        rule.baseURL = baseURL
+        rule.path = path
         rule.method = method
         rule.mocksResponse = true
         return rule
     }
 
-    func testDomainMatchesTheHostAndItsSubdomains() {
-        let domain = rule(.domain, "example.com")
-        XCTAssertTrue(domain.matches(url: "https://example.com/a", method: "GET"))
-        XCTAssertTrue(domain.matches(url: "https://API.Example.com:8443/a?b=c", method: "POST"))
-        XCTAssertFalse(domain.matches(url: "https://notexample.com/a", method: "GET"))
-        XCTAssertFalse(domain.matches(url: "https://example.com.evil.net/a", method: "GET"))
-        XCTAssertFalse(domain.matches(url: "https://other.net/?next=example.com", method: "GET"))
+    func testBaseURL() {
+        let host = rule("api.example.com")
+        XCTAssertTrue(host.matches(url: "https://api.example.com/a", method: "GET"))
+        XCTAssertTrue(host.matches(url: "http://API.Example.com:8443/a?b=c", method: "POST"), "Any scheme, any port, any path")
+        XCTAssertFalse(host.matches(url: "https://example.com/a", method: "GET"))
+        XCTAssertFalse(host.matches(url: "https://dev.api.example.com/a", method: "GET"))
+        XCTAssertFalse(host.matches(url: "https://api.example.com.evil.net/a", method: "GET"))
+        XCTAssertFalse(host.matches(url: "https://other.net/?next=api.example.com", method: "GET"))
 
-        // However the domain was typed.
-        XCTAssertTrue(rule(.domain, "https://Api.Example.com/v3").matches(url: "https://api.example.com/x", method: "GET"))
-        XCTAssertTrue(rule(.domain, "*.example.com").matches(url: "https://api.example.com/x", method: "GET"))
-        XCTAssertFalse(rule(.domain, "api.example.com").matches(url: "https://example.com/x", method: "GET"))
+        // Every environment.
+        let environments = rule("*.example.com")
+        XCTAssertTrue(environments.matches(url: "https://api.example.com/api", method: "GET"))
+        XCTAssertTrue(environments.matches(url: "https://api-qa.example.com/api", method: "GET"))
+        XCTAssertTrue(environments.matches(url: "https://api.dev.example.com/api", method: "GET"))
+        XCTAssertFalse(environments.matches(url: "https://example.com/api", method: "GET"))
+        XCTAssertFalse(environments.matches(url: "https://api.example.com.evil.net/api", method: "GET"))
+        XCTAssertTrue(rule("api-*.example.com").matches(url: "https://api-qa.example.com/x", method: "GET"))
+        XCTAssertTrue(rule("*").matches(url: "https://anything.net/x", method: "GET"))
+
+        // A scheme or a port, when written, has to match.
+        XCTAssertTrue(rule("https://Api.Example.com").matches(url: "https://api.example.com/x", method: "GET"))
+        XCTAssertFalse(rule("https://api.example.com").matches(url: "http://api.example.com/x", method: "GET"))
+        XCTAssertTrue(rule("localhost:8080").matches(url: "http://localhost:8080/x", method: "GET"))
+        XCTAssertFalse(rule("localhost:8080").matches(url: "http://localhost:9090/x", method: "GET"))
+        XCTAssertTrue(rule("api.example.com:443").matches(url: "https://api.example.com/x", method: "GET"))
     }
 
-    func testURLMatches() {
-        let url = "https://api.example.com/v3/users?page=2"
-        XCTAssertTrue(rule(.urlPrefix, "https://api.example.com/v3/users").matches(url: url, method: "GET"))
-        XCTAssertFalse(rule(.urlPrefix, "https://api.example.com/v3/posts").matches(url: url, method: "GET"))
-        XCTAssertTrue(rule(.urlContains, "/V3/USERS").matches(url: url, method: "GET"))
-        XCTAssertTrue(rule(.urlExact, url).matches(url: url, method: "GET"))
-        XCTAssertFalse(rule(.urlExact, "https://api.example.com/v3/users").matches(url: url, method: "GET"))
+    func testPath() {
+        let home = rule("*.example.com", "/v1/home")
+        XCTAssertTrue(home.matches(url: "https://api.example.com/v1/home", method: "GET"))
+        XCTAssertTrue(home.matches(url: "https://api.example.com/v1/home/?ts=1#top", method: "GET"), "Query, fragment and trailing slash are ignored")
+        XCTAssertFalse(home.matches(url: "https://api.example.com/v1/home/rows", method: "GET"))
+        XCTAssertFalse(home.matches(url: "https://api.example.com/v1", method: "GET"))
+
+        // Typed in other ways.
+        XCTAssertTrue(rule("api.example.com", "v1/home/").matches(url: "https://api.example.com/v1/home", method: "GET"))
+        XCTAssertTrue(rule("api.example.com/v1", "/home").matches(url: "https://api.example.com/v1/home", method: "GET"))
+        XCTAssertTrue(rule("api.example.com/", "").matches(url: "https://api.example.com/anything", method: "GET"), "A trailing slash is no path")
+
+        // Wildcards.
+        let segment = rule("api.example.com", "/v1/*")
+        XCTAssertTrue(segment.matches(url: "https://api.example.com/v1/home", method: "GET"))
+        XCTAssertFalse(segment.matches(url: "https://api.example.com/v1/home/rows", method: "GET"), "`*` stays in its segment")
+        let anything = rule("api.example.com", "/v1/**")
+        XCTAssertTrue(anything.matches(url: "https://api.example.com/v1/home/rows", method: "GET"))
+        XCTAssertTrue(anything.matches(url: "https://api.example.com/v1", method: "GET"))
+        XCTAssertFalse(anything.matches(url: "https://api.example.com/v1x", method: "GET"))
+        XCTAssertTrue(rule("api.example.com", "/v1/*/home").matches(url: "https://api.example.com/v1/page/home", method: "GET"))
+        XCTAssertTrue(rule("api.example.com", "/").matches(url: "https://api.example.com", method: "GET"))
+        XCTAssertFalse(rule("api.example.com", "/").matches(url: "https://api.example.com/x", method: "GET"))
     }
 
-    func testMethodAndEmptyPattern() {
-        XCTAssertTrue(rule(.domain, "example.com", method: "post").matches(url: "https://example.com", method: "POST"))
-        XCTAssertFalse(rule(.domain, "example.com", method: "POST").matches(url: "https://example.com", method: "GET"))
-        XCTAssertFalse(rule(.urlContains, "  ").matches(url: "https://example.com", method: "GET"), "An empty rule matches nothing")
+    func testMethodAndEmptyBaseURL() {
+        XCTAssertTrue(rule("example.com", method: "post").matches(url: "https://example.com", method: "POST"))
+        XCTAssertFalse(rule("example.com", method: "POST").matches(url: "https://example.com", method: "GET"))
+        XCTAssertFalse(rule("  ", "/v1").matches(url: "https://example.com/v1", method: "GET"), "Without a base URL, a rule matches nothing")
+    }
+
+    func testPreviewAndFolders() {
+        XCTAssertEqual(rule("*.example.com", "/v1/home").urlPattern.preview, "*.example.com/v1/home")
+        XCTAssertEqual(rule("HTTPS://Api.Example.com:8443", "api/").urlPattern.preview, "https://api.example.com:8443/api")
+        XCTAssertEqual(rule("api.example.com").urlPattern.preview, "api.example.com/**")
+        XCTAssertEqual(rule("").urlPattern.preview, "")
+        XCTAssertEqual(rule("*.example.com", "/v1/home").displayName, "*.example.com/v1/home")
+
+        XCTAssertEqual(rule("api.example.com", "/v1/home").urlPattern.folderComponents, ["api.example.com", "v1", "home"])
+        XCTAssertEqual(rule("https://*.example.com", "/api/**").urlPattern.folderComponents, ["*.example.com", "api", "**"])
+        XCTAssertEqual(rule("localhost:8080", "/a/../b").urlPattern.folderComponents, ["localhost_8080", "a", "_", "b"])
+        XCTAssertEqual(rule("").urlPattern.folderComponents, ["_"])
+    }
+
+    func testLoggedURLs() {
+        let urls = [
+            "https://api.example.com/v1/home?ts=1",
+            "https://api.example.com/v1/sports",
+            "https://api-qa.example.com/v1/home",
+            "https://api.qa.example.com/v1/epg",
+            "http://localhost:8080/health",
+            "https://192.168.1.10/status",
+            "https://api.example.com/v1/home"
+        ]
+        let bases = LoggedURLs.bases(in: urls)
+        XCTAssertEqual(bases.hosts.first, "api.example.com", "The most used first")
+        XCTAssertEqual(Set(bases.hosts), ["api.example.com", "api-qa.example.com", "api.qa.example.com", "localhost:8080", "192.168.1.10"])
+        XCTAssertEqual(bases.wildcards.first, "*.example.com")
+        XCTAssertEqual(Set(bases.wildcards), ["*.example.com", "*.qa.example.com"])
+
+        XCTAssertEqual(LoggedURLs.paths(in: urls, base: "*.example.com"), ["/v1/epg", "/v1/home", "/v1/sports"])
+        XCTAssertEqual(LoggedURLs.paths(in: urls, base: "api-qa.example.com"), ["/v1/home"])
+        XCTAssertEqual(LoggedURLs.paths(in: urls, base: ""), [])
+        XCTAssertEqual(LoggedURLs.wildcards(of: "example.com"), [])
+    }
+
+    func testRulesWrittenBeforeTheBaseURL() {
+        func target(_ match: String?, _ pattern: String) -> String {
+            let target = MockRule.legacyTarget(match: match, pattern: pattern)
+            return target.baseURL + " " + target.path
+        }
+        XCTAssertEqual(target("domain", "Swapi.dev"), "swapi.dev ")
+        XCTAssertEqual(target(nil, "https://swapi.dev/api"), "swapi.dev ")
+        XCTAssertEqual(target("urlPrefix", "https://api.example.com/v3/home"), "https://api.example.com /v3/home")
+        XCTAssertEqual(target("urlExact", "http://localhost:8080/v3/home?page=1"), "http://localhost:8080 /v3/home")
+        XCTAssertEqual(target("urlContains", "/v3/users"), "* **/v3/users**")
+        XCTAssertEqual(target("domain", " "), " ")
+        XCTAssertTrue(rule("*", "**/v3/users**").matches(url: "https://x.net/api/v3/users/12", method: "GET"))
     }
 
     func testRequestModifications() {
@@ -89,8 +167,8 @@ final class MockRuleTests: XCTestCase {
         let rule = MockRule(mocking: item)
 
         XCTAssertEqual(rule.name, "GET /v3/home")
-        XCTAssertEqual(rule.matchKind, .urlPrefix)
-        XCTAssertEqual(rule.pattern, "https://api.example.com/v3/home")
+        XCTAssertEqual(rule.baseURL, "api.example.com")
+        XCTAssertEqual(rule.path, "/v3/home")
         XCTAssertTrue(rule.matches(url: "https://api.example.com/v3/home?ts=456", method: "GET"))
         XCTAssertFalse(rule.matches(url: "https://api.example.com/v3/home", method: "POST"))
 
@@ -162,10 +240,11 @@ final class MockStoreTests: XCTestCase {
         sandbox.cleanUp()
     }
 
-    private func mock(_ name: String, pattern: String = "example.com") -> MockRule {
+    private func mock(_ name: String, baseURL: String = "example.com", path: String = "") -> MockRule {
         var rule = MockRule()
         rule.name = name
-        rule.pattern = pattern
+        rule.baseURL = baseURL
+        rule.path = path
         rule.mocksResponse = true
         return rule
     }
@@ -187,8 +266,7 @@ final class MockStoreTests: XCTestCase {
         rule.requestHeaders = [HeaderField(name: "Authorization", value: ""), HeaderField(name: "X-Env", value: "staging")]
         rule.replacesRequestBody = true
         store.add(rule)
-        var second = mock("Second", pattern: "/v3/users")
-        second.matchKind = .urlContains
+        var second = mock("Second", baseURL: "*.example.com", path: "/v3/users")
         second.isEnabled = false
         store.add(second)
         store.isEnabled = false
@@ -205,7 +283,9 @@ final class MockStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.rules[0].modifiesRequest)
         XCTAssertTrue(reloaded.rules[0].replacesRequestBody)
         XCTAssertEqual(reloaded.rules[0].requestHost, "staging.example.com")
-        XCTAssertEqual(reloaded.rules[1].matchKind, .urlContains)
+        XCTAssertEqual(reloaded.rules[1].baseURL, "*.example.com")
+        XCTAssertEqual(reloaded.rules[1].path, "/v3/users")
+        XCTAssertEqual(reloaded.rules[0].path, "")
         XCTAssertFalse(reloaded.rules[1].isEnabled)
         XCTAssertFalse(reloaded.isEnabled)
         XCTAssertTrue(reloaded.activeRules.isEmpty)
@@ -214,8 +294,11 @@ final class MockStoreTests: XCTestCase {
 
         // The file is meant to be read: indented, with plain names.
         let text = try XCTUnwrap(sandbox.text(at: "mocks.json"))
-        XCTAssertTrue(text.contains("\"pattern\": \"example.com\""), text)
-        XCTAssertTrue(text.contains("\"Retry-After\": \"5\""), text)
+        XCTAssertTrue(text.contains("\"baseURL\": \"example.com\""), text)
+        XCTAssertTrue(text.contains("\"path\": \"/v3/users\""), text)
+        XCTAssertTrue(text.contains("\"headers\": \"mocks/example.com/response-headers.json\""), text)
+        XCTAssertFalse(text.contains("Retry-After"), "The headers of the response are in their own file")
+        XCTAssertTrue(try XCTUnwrap(sandbox.text(at: "mocks/example.com/response-headers.json")).contains("\"Retry-After\": \"5\""))
         XCTAssertTrue(text.contains("\"host\": \"staging.example.com\""), text)
     }
 
@@ -223,7 +306,7 @@ final class MockStoreTests: XCTestCase {
         try sandbox.write(#"""
         {
           "rules": [
-            { "pattern": "swapi.dev", "response": { "body": "bodies/ships.json" } },
+            { "baseURL": "swapi.dev", "path": "/api/starships", "response": { "body": "bodies/ships.json" } },
             { "name": "Staging", "match": "urlPrefix", "pattern": "https://api.example.com", "method": "POST",
               "request": { "host": "staging.example.com", "headers": { "X-Env": "staging", "X-Count": 3 }, "body": "~/Mocks/request.json" },
               "unknown": [1, 2, 3] },
@@ -237,17 +320,19 @@ final class MockStoreTests: XCTestCase {
         XCTAssertEqual(store.rules.count, 2)
 
         let first = store.rules[0]
-        XCTAssertEqual(first.matchKind, .domain)
+        XCTAssertEqual(first.baseURL, "swapi.dev")
         XCTAssertTrue(first.isEnabled)
         XCTAssertTrue(first.mocksResponse, "A response section mocks the response")
         XCTAssertEqual(first.statusCode, 200)
         XCTAssertEqual(first.responseBodyPath, "bodies/ships.json")
         XCTAssertFalse(first.modifiesRequest)
         XCTAssertTrue(first.matches(url: "https://swapi.dev/api/starships", method: "GET"))
+        XCTAssertFalse(first.matches(url: "https://swapi.dev/api/planets", method: "GET"))
 
         let second = store.rules[1]
         XCTAssertEqual(second.name, "Staging")
-        XCTAssertEqual(second.matchKind, .urlPrefix)
+        XCTAssertEqual(second.baseURL, "https://api.example.com", "Written before the base URL: converted")
+        XCTAssertEqual(second.path, "")
         XCTAssertEqual(second.method, "POST")
         XCTAssertFalse(second.mocksResponse)
         XCTAssertTrue(second.modifiesRequest)
@@ -270,35 +355,165 @@ final class MockStoreTests: XCTestCase {
         XCTAssertEqual(resolver.path(for: URL(fileURLWithPath: "/var/data/home.json")), "/var/data/home.json")
     }
 
-    func testBodyFilesAreCreatedNextToTheConfiguration() throws {
+    func testBodyFilesFollowTheURL() throws {
         let store = sandbox.makeStore()
-        let rule = mock("GET /v3/home (empty)")
+        let rule = mock("Home", baseURL: "api.example.com", path: "/v1/home")
         store.add(rule)
 
         let path = try store.createBodyFile(for: rule.id, kind: .response, text: #"{"items":[]}"#)
-        XCTAssertEqual(path, "bodies/get-v3-home-empty.json")
+        XCTAssertEqual(path, "mocks/api.example.com/v1/home/response-body.json")
         XCTAssertEqual(store.rules[0].responseBodyPath, path)
         XCTAssertEqual(sandbox.text(at: path), #"{"items":[]}"#)
         XCTAssertEqual(store.bodies.data(at: path), Data(#"{"items":[]}"#.utf8))
         XCTAssertFalse(store.hasMissingBody(store.rules[0]))
+        XCTAssertEqual(try store.createBodyFile(for: rule.id, kind: .request, text: "{}"), "mocks/api.example.com/v1/home/request-body.json")
 
-        // Names never collide, and request bodies are told apart.
-        let other = mock("GET /v3/home (empty)")
+        // Every environment: a folder named after the base URL. Another rule of the same URL gets a number.
+        let environments = mock("Home, everywhere", baseURL: "*.example.com", path: "/v1/home")
+        store.add(environments)
+        XCTAssertEqual(try store.createBodyFile(for: environments.id, kind: .response, text: "{}"), "mocks/*.example.com/v1/home/response-body.json")
+        let other = mock("Home, again", baseURL: "api.example.com", path: "/v1/home")
         store.add(other)
-        XCTAssertEqual(try store.createBodyFile(for: other.id, kind: .response, text: "{}"), "bodies/get-v3-home-empty-2.json")
-        XCTAssertEqual(try store.createBodyFile(for: other.id, kind: .request, text: "{}"), "bodies/get-v3-home-empty-request.json")
+        XCTAssertEqual(try store.createBodyFile(for: other.id, kind: .response, text: "{}"), "mocks/api.example.com/v1/home/response-body-2.json")
+        XCTAssertEqual(
+            store.expectedBodyPath(for: other.id, kind: .response),
+            (sandbox.directory.appendingPathComponent("mocks/api.example.com/v1/home/response-body-3.json").path as NSString).abbreviatingWithTildeInPath
+        )
 
         // The path survives a relaunch.
         XCTAssertEqual(sandbox.makeStore().rules[0].responseBodyPath, path)
 
         // A duplicated rule gets a body of its own; deleting a rule deletes the files the app created for it.
         store.duplicate(rule.id)
-        let copy = try XCTUnwrap(store.rules.first { $0.name == "GET /v3/home (empty) copy" })
-        XCTAssertNotEqual(copy.responseBodyPath, path)
+        let copy = try XCTUnwrap(store.rules.first { $0.name == "Home copy" })
+        XCTAssertEqual(copy.responseBodyPath, "mocks/api.example.com/v1/home/response-body-3.json")
         XCTAssertEqual(sandbox.text(at: copy.responseBodyPath), #"{"items":[]}"#)
         store.remove(copy.id)
         XCTAssertNil(sandbox.text(at: copy.responseBodyPath))
         XCTAssertNotNil(sandbox.text(at: path), "The original keeps its file")
+
+        // Once no file is left, the folders go too.
+        store.remove(environments.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.directory.appendingPathComponent("mocks/*.example.com").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.directory.appendingPathComponent("mocks").path))
+    }
+
+    func testResponseHeadersLiveInAFile() async throws {
+        let store = sandbox.makeStore()
+        let rule = mock("Home", baseURL: "api.example.com", path: "/v1/home")
+        store.add(rule)
+
+        // A file next to the body, the headers at its root; the configuration only points at it.
+        let path = "mocks/api.example.com/v1/home/response-headers.json"
+        XCTAssertEqual(store.rules[0].responseHeadersPath, path)
+        XCTAssertEqual(sandbox.text(at: path), "{\n  \"Content-Type\": \"application/json\"\n}\n")
+        XCTAssertTrue(try XCTUnwrap(sandbox.text(at: "mocks.json")).contains("\"headers\": \"\(path)\""))
+
+        // Edited in the app: saved to the file, in order.
+        store.rules[0].responseHeaders.append(HeaderField(name: "X-Mock", value: "1"))
+        XCTAssertEqual(sandbox.text(at: path), "{\n  \"Content-Type\": \"application/json\",\n  \"X-Mock\": \"1\"\n}\n")
+        XCTAssertEqual(sandbox.makeStore().rules[0].responseHeaders.dictionary, ["Content-Type": "application/json", "X-Mock": "1"])
+
+        // Edited in another app: read again, and the file is not rewritten.
+        try await Task.sleep(for: .milliseconds(20))
+        let byHand = #"{ "Content-Type": "text/plain", "Retry-After": "120" }"#
+        try sandbox.write(byHand, to: path)
+        store.reloadIfChanged()
+        XCTAssertEqual(store.rules[0].responseHeaders.map(\.name), ["Content-Type", "Retry-After"])
+        XCTAssertEqual(sandbox.text(at: path), byHand)
+        store.rules[0].statusCode = 503
+        XCTAssertEqual(sandbox.text(at: path), byHand, "Same headers: the file keeps its formatting")
+
+        // Not an object, or gone: reported, and left alone until fixed.
+        try await Task.sleep(for: .milliseconds(20))
+        try sandbox.write(#"["not", "an object"]"#, to: path)
+        store.reloadIfChanged()
+        XCTAssertNotNil(store.headerProblem(for: rule.id))
+        XCTAssertTrue(store.hasMissingBody(store.rules[0]))
+        try FileManager.default.removeItem(at: sandbox.directory.appendingPathComponent(path))
+        store.reloadIfChanged()
+        XCTAssertEqual(store.headerProblem(for: rule.id), "File not found")
+        XCTAssertTrue(store.rules[0].responseHeaders.isEmpty)
+        store.rules[0].statusCode = 500
+        XCTAssertNil(sandbox.text(at: path), "Not created behind the user's back")
+        try store.createHeadersFile(for: rule.id)
+        XCTAssertNil(store.headerProblem(for: rule.id))
+        XCTAssertEqual(sandbox.text(at: path), "{}\n")
+
+        // Imported: copied next to the body, the original left untouched.
+        let original = try sandbox.writeOutside(#"{"Cache-Control":"no-store"}"#, to: "headers.json")
+        try store.importHeadersFile(original, for: rule.id)
+        XCTAssertEqual(store.rules[0].responseHeadersPath, path)
+        XCTAssertEqual(store.rules[0].responseHeaders.dictionary, ["Cache-Control": "no-store"])
+        XCTAssertEqual(sandbox.text(at: path), #"{"Cache-Control":"no-store"}"#)
+        let notHeaders = try sandbox.writeOutside("[1]", to: "list.json")
+        XCTAssertThrowsError(try store.importHeadersFile(notHeaders, for: rule.id))
+
+        // The file follows the URL, and goes with the rule.
+        store.rules[0].baseURL = "*.example.com"
+        store.relocateBodies(of: rule.id)
+        XCTAssertEqual(store.rules[0].responseHeadersPath, "mocks/*.example.com/v1/home/response-headers.json")
+        XCTAssertEqual(store.rules[0].responseHeaders.dictionary, ["Cache-Control": "no-store"])
+        store.remove(rule.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.directory.appendingPathComponent("mocks/*.example.com").path))
+    }
+
+    func testHeadersWrittenInTheConfigurationGetTheirFile() throws {
+        try sandbox.write(#"{"rules":[{"name":"Old","baseURL":"api.example.com","path":"/profile","response":{"status":200,"headers":{"X-Old":"1","Content-Type":"application/json"}}},{"name":"No URL","baseURL":"","response":{"headers":{"X-Kept":"inline"}}}]}"#, to: "mocks.json")
+        let store = sandbox.makeStore()
+        XCTAssertEqual(store.rules[0].responseHeadersPath, "mocks/api.example.com/profile/response-headers.json")
+        XCTAssertEqual(sandbox.text(at: store.rules[0].responseHeadersPath), "{\n  \"X-Old\": \"1\",\n  \"Content-Type\": \"application/json\"\n}\n")
+        let text = try XCTUnwrap(sandbox.text(at: "mocks.json"))
+        XCTAssertFalse(text.contains("X-Old"), text)
+        // Without a URL, no folder for the file: the headers stay in the configuration.
+        XCTAssertEqual(store.rules[1].responseHeadersPath, "")
+        XCTAssertTrue(text.contains("X-Kept"), text)
+    }
+
+    func testBodyFilesMoveWithTheURL() throws {
+        let store = sandbox.makeStore()
+        let rule = mock("Home", baseURL: "api.example.com", path: "/v1/home")
+        store.add(rule)
+        try store.createBodyFile(for: rule.id, kind: .response, text: #"{"home":1}"#)
+
+        store.rules[0].baseURL = "*.example.com"
+        store.relocateBodies(of: rule.id)
+        XCTAssertEqual(store.rules[0].responseBodyPath, "mocks/*.example.com/v1/home/response-body.json")
+        XCTAssertEqual(sandbox.text(at: store.rules[0].responseBodyPath), #"{"home":1}"#)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.directory.appendingPathComponent("mocks/api.example.com").path), "Empty folders are removed")
+        XCTAssertTrue(try XCTUnwrap(sandbox.text(at: "mocks.json")).contains("mocks/*.example.com/v1/home/response-body.json"))
+
+        // Where it belongs already: nothing moves.
+        store.relocateBodies(of: rule.id)
+        XCTAssertEqual(store.rules[0].responseBodyPath, "mocks/*.example.com/v1/home/response-body.json")
+
+        // A file shared with another rule is copied, so that the other one keeps it.
+        var twin = mock("Twin", baseURL: "*.example.com", path: "/v1/home")
+        twin.responseBodyPath = store.rules[0].responseBodyPath
+        store.add(twin)
+        store.rules[0].path = "/v1/sports"
+        store.relocateBodies(of: rule.id)
+        XCTAssertEqual(store.rules[0].responseBodyPath, "mocks/*.example.com/v1/sports/response-body.json")
+        XCTAssertEqual(sandbox.text(at: store.rules[1].responseBodyPath), #"{"home":1}"#)
+
+        // Files the app does not manage stay where they are.
+        try sandbox.write("{}", to: "elsewhere/mine.json")
+        store.rules[1].responseBodyPath = "elsewhere/mine.json"
+        store.rules[1].baseURL = "api.example.com"
+        store.relocateBodies(of: twin.id)
+        XCTAssertEqual(store.rules[1].responseBodyPath, "elsewhere/mine.json")
+    }
+
+    func testBodiesOfTheBodiesFolderMoveToTheMocksFolder() throws {
+        try sandbox.write(#"{"rules":[{"name":"Old","baseURL":"swapi.dev","path":"/api/starships","response":{"body":"bodies/ships.json"}},{"name":"Gone","baseURL":"swapi.dev","response":{"body":"bodies/gone.json"}}]}"#, to: "mocks.json")
+        try sandbox.write(#"{"ships":[]}"#, to: "bodies/ships.json")
+
+        let store = sandbox.makeStore()
+        XCTAssertEqual(store.rules[0].responseBodyPath, "mocks/swapi.dev/api/starships/response-body.json")
+        XCTAssertEqual(sandbox.text(at: store.rules[0].responseBodyPath), #"{"ships":[]}"#)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.directory.appendingPathComponent("bodies").path))
+        XCTAssertEqual(store.rules[1].responseBodyPath, "bodies/gone.json", "A missing file keeps its path")
+        XCTAssertTrue(try XCTUnwrap(sandbox.text(at: "mocks.json")).contains("mocks/swapi.dev/api/starships/response-body.json"), "Saved")
     }
 
     func testDefaultFolder() {
@@ -309,45 +524,46 @@ final class MockStoreTests: XCTestCase {
         )
         let store = sandbox.makeStore()
         XCTAssertEqual(store.defaultDirectory.path, sandbox.directory.path)
-        XCTAssertEqual(store.bodiesDirectory.path, sandbox.directory.appendingPathComponent("bodies").path)
+        XCTAssertEqual(store.mocksDirectory.path, sandbox.directory.appendingPathComponent("mocks").path)
     }
 
-    func testImportedFilesAreCopiedToTheBodiesFolder() throws {
+    func testImportedFilesAreCopiedToTheFolderOfTheURL() throws {
         let original = try sandbox.writeOutside(#"{"shared":true}"#, to: "shared.json")
         let store = sandbox.makeStore()
-        let rule = mock("Shared")
+        let rule = mock("Shared", baseURL: "api.example.com", path: "/v1/home")
         store.add(rule)
 
         try store.importBodyFile(original, for: rule.id, kind: .response)
-        XCTAssertEqual(store.rules[0].responseBodyPath, "bodies/shared.json")
-        XCTAssertEqual(sandbox.text(at: "bodies/shared.json"), #"{"shared":true}"#)
+        let path = "mocks/api.example.com/v1/home/response-body.json"
+        XCTAssertEqual(store.rules[0].responseBodyPath, path)
+        XCTAssertEqual(sandbox.text(at: path), #"{"shared":true}"#)
         XCTAssertFalse(store.hasMissingBody(store.rules[0]))
 
-        // The same file imported again: the copy that is there is used.
-        let other = mock("Other")
+        // Imported again over its own file: the content is replaced, the path stays.
+        let newer = try sandbox.writeOutside(#"{"shared":"newer"}"#, to: "elsewhere/shared.json")
+        try store.importBodyFile(newer, for: rule.id, kind: .response)
+        XCTAssertEqual(store.rules[0].responseBodyPath, path)
+        XCTAssertEqual(sandbox.text(at: path), #"{"shared":"newer"}"#)
+
+        // Another rule of the same URL gets a file of its own.
+        let other = mock("Other", baseURL: "api.example.com", path: "/v1/home")
         store.add(other)
         try store.importBodyFile(original, for: other.id, kind: .response)
-        XCTAssertEqual(store.rules[1].responseBodyPath, "bodies/shared.json")
-
-        // Another file of the same name gets a name of its own.
-        let homonym = try sandbox.writeOutside(#"{"shared":false}"#, to: "elsewhere/shared.json")
-        try store.importBodyFile(homonym, for: other.id, kind: .request)
-        XCTAssertEqual(store.rules[1].requestBodyPath, "bodies/shared-2.json")
-        XCTAssertEqual(sandbox.text(at: "bodies/shared-2.json"), #"{"shared":false}"#)
-        XCTAssertEqual(sandbox.text(at: "bodies/shared.json"), #"{"shared":true}"#)
+        XCTAssertEqual(store.rules[1].responseBodyPath, "mocks/api.example.com/v1/home/response-body-2.json")
+        try store.importBodyFile(original, for: other.id, kind: .request)
+        XCTAssertEqual(store.rules[1].requestBodyPath, "mocks/api.example.com/v1/home/request-body.json")
 
         // A file that cannot be read is reported, and the rule keeps its body.
         XCTAssertThrowsError(try store.importBodyFile(sandbox.outside.appendingPathComponent("nowhere.json"), for: rule.id, kind: .response))
-        XCTAssertEqual(store.rules[0].responseBodyPath, "bodies/shared.json")
+        XCTAssertEqual(store.rules[0].responseBodyPath, path)
 
-        // The copies go with the rules that use them. The originals are never touched.
+        // The copies go with the rules. The originals are never touched.
         store.remove(rule.id)
-        XCTAssertNotNil(sandbox.text(at: "bodies/shared.json"), "Still used by the other rule")
         store.remove(other.id)
-        XCTAssertNil(sandbox.text(at: "bodies/shared.json"))
-        XCTAssertNil(sandbox.text(at: "bodies/shared-2.json"))
+        XCTAssertNil(sandbox.text(at: path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.directory.appendingPathComponent("mocks/api.example.com").path))
         XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), #"{"shared":true}"#)
-        XCTAssertEqual(try String(contentsOf: homonym, encoding: .utf8), #"{"shared":false}"#)
+        XCTAssertEqual(try String(contentsOf: newer, encoding: .utf8), #"{"shared":"newer"}"#)
     }
 
     func testBodiesUsedByAnotherConfigurationOfTheFolderAreKept() throws {
@@ -357,19 +573,18 @@ final class MockStoreTests: XCTestCase {
         store.add(mine)
         try store.importBodyFile(original, for: mine.id, kind: .response)
 
-        // A second configuration file in the same folder: both share the bodies folder.
+        // A second configuration file in the same folder: both share the mocks folder.
         try store.createConfiguration(at: sandbox.directory.appendingPathComponent("staging.json"))
-        let staging = mock("Staging")
+        var staging = mock("Staging")
+        staging.responseBodyPath = "mocks/example.com/response-body.json"
         store.add(staging)
-        try store.importBodyFile(original, for: staging.id, kind: .response)
-        XCTAssertEqual(store.rules[0].responseBodyPath, "bodies/home.json")
 
         store.remove(staging.id)
-        XCTAssertNotNil(sandbox.text(at: "bodies/home.json"), "The other configuration still uses it")
+        XCTAssertNotNil(sandbox.text(at: "mocks/example.com/response-body.json"), "The other configuration still uses it")
 
         store.openDefaultConfig()
         store.remove(mine.id)
-        XCTAssertNil(sandbox.text(at: "bodies/home.json"))
+        XCTAssertNil(sandbox.text(at: "mocks/example.com/response-body.json"))
     }
 
     func testFilesOfTheConfigurationFolderAreUsedWhereTheyAre() throws {
@@ -379,7 +594,7 @@ final class MockStoreTests: XCTestCase {
         store.add(rule)
         try store.importBodyFile(sandbox.directory.appendingPathComponent("elsewhere/shared.json"), for: rule.id, kind: .response)
         XCTAssertEqual(store.rules[0].responseBodyPath, "elsewhere/shared.json")
-        XCTAssertNil(sandbox.text(at: "bodies/shared.json"), "Already in the folder: no copy")
+        XCTAssertNil(sandbox.text(at: "mocks/example.com/response-body.json"), "Already in the folder: no copy")
 
         store.duplicate(rule.id)
         XCTAssertEqual(store.rules[1].responseBodyPath, "elsewhere/shared.json", "Both rules point at the same file")
@@ -416,7 +631,7 @@ final class MockStoreTests: XCTestCase {
 
         let rule = try XCTUnwrap(store.rules.first)
         XCTAssertEqual(store.selectedRuleID, rule.id)
-        XCTAssertEqual(rule.responseBodyPath, "bodies/get-v3-home.json")
+        XCTAssertEqual(rule.responseBodyPath, "mocks/api.example.com/v3/home/response-body.json")
         // Indented, to be pleasant to edit.
         XCTAssertEqual(sandbox.text(at: rule.responseBodyPath), "{\n  \"a\": [\n    1,\n    2\n  ]\n}\n")
 
@@ -431,7 +646,7 @@ final class MockStoreTests: XCTestCase {
         store.reloadIfChanged()
         XCTAssertEqual(store.rules.map(\.name), ["Mine"], "Its own save is not a change")
 
-        try sandbox.write(#"{"rules":[{"name":"Edited by hand","pattern":"example.org","response":{"status":418}}]}"#, to: "mocks.json")
+        try sandbox.write(#"{"rules":[{"name":"Edited by hand","baseURL":"example.org","response":{"status":418}}]}"#, to: "mocks.json")
         store.reloadIfChanged()
         XCTAssertEqual(store.rules.map(\.name), ["Edited by hand"])
         XCTAssertEqual(store.rules[0].statusCode, 418)
@@ -470,7 +685,8 @@ final class MockStoreTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(sandbox.text(at: "team/mocks.json")).contains("\"status\": 500"))
         store.add(mock("New"))
         try store.createBodyFile(for: store.rules[1].id, kind: .response, text: "{}")
-        XCTAssertNotNil(sandbox.text(at: "team/bodies/new.json"))
+        XCTAssertNotNil(sandbox.text(at: "team/mocks/example.com/response-body.json"))
+        XCTAssertEqual(store.rules[0].responseBodyPath, "mocks/team.example.com/response-body.json", "Moved to the folder of its URL when opened")
 
         store.openDefaultConfig()
         XCTAssertTrue(store.usesDefaultConfig)
@@ -485,8 +701,8 @@ final class MockStoreTests: XCTestCase {
 
         XCTAssertEqual(try store.importRules(from: url), 1)
         XCTAssertEqual(store.rules.map(\.name), ["Mine", "Shared"])
-        XCTAssertEqual(store.rules[1].responseBodyPath, "bodies/shared.json", "Copied to the bodies folder of the current configuration")
-        XCTAssertEqual(sandbox.text(at: "bodies/shared.json"), #"{"shared":1}"#)
+        XCTAssertEqual(store.rules[1].responseBodyPath, "mocks/shared.example.com/response-body.json", "Copied to the folder of its URL")
+        XCTAssertEqual(sandbox.text(at: "mocks/shared.example.com/response-body.json"), #"{"shared":1}"#)
         XCTAssertEqual(store.selectedRuleID, store.rules[1].id)
 
         // A body that is not there cannot be copied: the rule says which file is missing.
@@ -494,11 +710,10 @@ final class MockStoreTests: XCTestCase {
         XCTAssertEqual(store.bodies.url(for: store.rules[1].requestBodyPath)?.path, gone?.path)
         XCTAssertTrue(store.hasMissingBody(store.rules[1]))
 
-        // Importing the same file again adds the rule again, under another identifier, with the same body.
+        // Importing the same file again adds the rule again, under another identifier, with a body of its own.
         XCTAssertEqual(try store.importRules(from: url), 1)
         XCTAssertEqual(Set(store.rules.map(\.id)).count, 3)
-        XCTAssertEqual(store.rules[2].responseBodyPath, "bodies/shared.json")
-        XCTAssertNil(sandbox.text(at: "bodies/shared-2.json"))
+        XCTAssertEqual(store.rules[2].responseBodyPath, "mocks/shared.example.com/response-body-2.json")
 
         // The source was only read.
         XCTAssertEqual(try String(contentsOf: url.deletingLastPathComponent().appendingPathComponent("bodies/shared.json"), encoding: .utf8), #"{"shared":1}"#)
@@ -541,7 +756,7 @@ final class MockStoreTests: XCTestCase {
         let store = MockStore(defaults: sandbox.defaults, directory: folder)
         XCTAssertEqual(store.rules.map(\.name), ["Old"])
         XCTAssertEqual(store.bodies.data(at: store.rules[0].responseBodyPath), Data(#"{"old":true}"#.utf8))
-        XCTAssertEqual(sandbox.text(at: "home/.rcproxydesktop/bodies/old.json"), #"{"old":true}"#)
+        XCTAssertEqual(sandbox.text(at: "home/.rcproxydesktop/mocks/old.example.com/response-body.json"), #"{"old":true}"#)
         XCTAssertFalse(FileManager.default.fileExists(atPath: previous.path), "Empty: removed")
 
         // Never over a configuration that is already there.
@@ -558,10 +773,10 @@ final class MockStoreTests: XCTestCase {
     func testExportCopiesTheBodies() throws {
         try sandbox.write(#"{"outside":true}"#, to: "elsewhere/body.json")
         let store = sandbox.makeStore()
-        let first = mock("First")
+        let first = mock("First", baseURL: "*.example.com", path: "/api/home")
         store.add(first)
         try store.createBodyFile(for: first.id, kind: .response, text: #"{"first":true}"#)
-        var second = mock("Second")
+        var second = mock("Second", baseURL: "*.example.com", path: "/api/home")
         second.responseBodyPath = "elsewhere/body.json"
         second.requestBodyPath = "bodies/missing.json"
         store.add(second)
@@ -569,11 +784,11 @@ final class MockStoreTests: XCTestCase {
         let destination = sandbox.directory.appendingPathComponent("export/mocks.json")
         try store.export(to: destination)
 
-        XCTAssertEqual(sandbox.text(at: "export/bodies/first.json"), #"{"first":true}"#)
-        XCTAssertEqual(sandbox.text(at: "export/bodies/body.json"), #"{"outside":true}"#)
+        XCTAssertEqual(sandbox.text(at: "export/mocks/*.example.com/api/home/response-body.json"), #"{"first":true}"#)
+        XCTAssertEqual(sandbox.text(at: "export/mocks/*.example.com/api/home/response-body-2.json"), #"{"outside":true}"#)
         let exported = try MockConfigFile.decode(Data(contentsOf: destination))
         XCTAssertEqual(exported.map(\.name), ["First", "Second"])
-        XCTAssertEqual(exported.map(\.responseBodyPath), ["bodies/first.json", "bodies/body.json"])
+        XCTAssertEqual(exported.map(\.responseBodyPath), ["mocks/*.example.com/api/home/response-body.json", "mocks/*.example.com/api/home/response-body-2.json"])
         XCTAssertEqual(exported[1].requestBodyPath, "bodies/missing.json", "A missing file keeps its path")
         // The rules in use are unchanged.
         XCTAssertEqual(store.rules[1].responseBodyPath, "elsewhere/body.json")
@@ -589,8 +804,9 @@ final class MockStoreTests: XCTestCase {
         XCTAssertEqual(rule.statusCode, 201)
         XCTAssertTrue(rule.mocksResponse)
         XCTAssertEqual(rule.responseHeaders.dictionary, ["X-Old": "1"])
-        XCTAssertEqual(rule.responseBodyPath, "bodies/old.json")
-        XCTAssertEqual(sandbox.text(at: "bodies/old.json"), #"{"old":true}"#)
+        XCTAssertEqual(rule.baseURL, "old.example.com")
+        XCTAssertEqual(rule.responseBodyPath, "mocks/old.example.com/response-body.json")
+        XCTAssertEqual(sandbox.text(at: rule.responseBodyPath), #"{"old":true}"#)
         XCTAssertEqual(rule.requestBodyPath, "")
         XCTAssertNil(sandbox.defaults.string(forKey: "mocks.rules"), "Converted once")
         XCTAssertEqual(sandbox.makeStore().rules.count, 1)
@@ -607,34 +823,68 @@ final class MockStoreTests: XCTestCase {
         XCTAssertEqual(document.state, .noFile)
         document.text = "{"
         document.text = #"{"typed":true}"#
-        XCTAssertEqual(store.rules[0].responseBodyPath, "", "Not saved at each keystroke")
-        document.flush()
+        XCTAssertTrue(document.hasChanges)
+        XCTAssertTrue(MockBodyDocument.unsaved.contains { $0 === document })
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(store.rules[0].responseBodyPath, "", "Saved on demand only")
+        document.save()
+        XCTAssertFalse(document.hasChanges)
 
-        // The file is created by the first save, next to the configuration.
-        XCTAssertEqual(store.rules[0].responseBodyPath, "bodies/typed.json")
-        XCTAssertEqual(sandbox.text(at: "bodies/typed.json"), #"{"typed":true}"#)
+        // The file is created by the first save, in the folder of the URL.
+        XCTAssertEqual(store.rules[0].responseBodyPath, "mocks/example.com/response-body.json")
+        XCTAssertEqual(sandbox.text(at: "mocks/example.com/response-body.json"), #"{"typed":true}"#)
         XCTAssertEqual(document.state, .loaded)
         document.load(store.rules[0].responseBodyPath)
         XCTAssertEqual(document.text, #"{"typed":true}"#, "Its own file is not read again")
 
-        // Saved by itself after a pause.
+        // Discarded: back to the file.
+        document.text = #"{"typed":"discarded"}"#
+        document.discard()
+        XCTAssertEqual(document.text, #"{"typed":true}"#)
+        XCTAssertFalse(document.hasChanges)
+
+        // Not read again under unsaved changes.
         document.text = #"{"typed":"again"}"#
-        try await Task.sleep(for: MockBodyDocument.saveDelay + .milliseconds(400))
-        XCTAssertEqual(sandbox.text(at: "bodies/typed.json"), #"{"typed":"again"}"#)
+        try await Task.sleep(for: .milliseconds(20))
+        try sandbox.write(#"{"edited":"meanwhile"}"#, to: "mocks/example.com/response-body.json")
+        document.reloadIfChanged()
+        XCTAssertEqual(document.text, #"{"typed":"again"}"#)
+        document.save()
+        XCTAssertEqual(sandbox.text(at: "mocks/example.com/response-body.json"), #"{"typed":"again"}"#)
+
+        // The documents of a window.
+        let group = MockDocumentGroup()
+        group.add(document)
+        XCTAssertFalse(group.hasChanges)
+        document.text = "{}"
+        XCTAssertTrue(group.hasChanges)
+        group.discardAll()
+        XCTAssertFalse(group.hasChanges)
+        XCTAssertEqual(document.text, #"{"typed":"again"}"#)
 
         // Edited in another app: shown here.
         try await Task.sleep(for: .milliseconds(20))
-        try sandbox.write(#"{"edited":"elsewhere"}"#, to: "bodies/typed.json")
+        try sandbox.write(#"{"edited":"elsewhere"}"#, to: "mocks/example.com/response-body.json")
         document.reloadIfChanged()
         XCTAssertEqual(document.text, #"{"edited":"elsewhere"}"#)
 
         // Deleted: reported, then created again on demand.
-        try FileManager.default.removeItem(at: sandbox.directory.appendingPathComponent("bodies/typed.json"))
+        try FileManager.default.removeItem(at: sandbox.directory.appendingPathComponent("mocks/example.com/response-body.json"))
         document.reloadIfChanged()
         XCTAssertEqual(document.state, .missing)
         document.createMissingFile()
         XCTAssertEqual(document.state, .loaded)
-        XCTAssertEqual(sandbox.text(at: "bodies/typed.json"), "")
+        XCTAssertEqual(sandbox.text(at: "mocks/example.com/response-body.json"), "")
+
+        // Typed, then the URL changes before the save: what was typed goes to the file, which moves.
+        document.text = #"{"typed":"before the move"}"#
+        store.rules[0].baseURL = "*.example.com"
+        store.relocateBodies(of: rule.id)
+        XCTAssertEqual(store.rules[0].responseBodyPath, "mocks/*.example.com/response-body.json")
+        XCTAssertEqual(sandbox.text(at: "mocks/*.example.com/response-body.json"), #"{"typed":"before the move"}"#)
+        XCTAssertNil(sandbox.text(at: "mocks/example.com/response-body.json"), "Not written again where it was")
+        document.load(store.rules[0].responseBodyPath)
+        XCTAssertEqual(document.text, #"{"typed":"before the move"}"#)
 
         // Pointed at a file that does not exist.
         document.load("bodies/unknown.json")
@@ -741,7 +991,7 @@ final class ExecutionTests: XCTestCase {
     func testRequestsWithoutRuleAreSentAsTheyAre() async {
         let network = Network()
         var unrelated = MockRule()
-        unrelated.pattern = "other.com"
+        unrelated.baseURL = "other.com"
         unrelated.mocksResponse = true
 
         let outcome = await network.engine.run(request, rules: [unrelated], bodies: bodies)
@@ -755,7 +1005,7 @@ final class ExecutionTests: XCTestCase {
         let network = Network()
         var mock = MockRule()
         mock.name = "Down"
-        mock.pattern = "example.com"
+        mock.baseURL = "*.example.com"
         mock.mocksResponse = true
         mock.statusCode = 503
         mock.responseHeaders = [HeaderField(name: "Retry-After", value: "5")]
@@ -784,7 +1034,7 @@ final class ExecutionTests: XCTestCase {
         let network = Network()
         var mock = MockRule()
         mock.name = "Gone"
-        mock.pattern = "example.com"
+        mock.baseURL = "*.example.com"
         mock.mocksResponse = true
         mock.responseBodyPath = "bodies/gone.json"
 
@@ -798,7 +1048,7 @@ final class ExecutionTests: XCTestCase {
         // A request whose replacement body is missing leaves with the body of the app.
         var edit = MockRule()
         edit.name = "Edit"
-        edit.pattern = "example.com"
+        edit.baseURL = "*.example.com"
         edit.modifiesRequest = true
         edit.replacesRequestBody = true
         edit.requestBodyPath = "bodies/nope.json"
@@ -822,18 +1072,18 @@ final class ExecutionTests: XCTestCase {
     func testFirstMatchingRuleWinsAndModifiedRequestsAreSent() async {
         let network = Network()
         var disabled = MockRule()
-        disabled.pattern = "example.com"
+        disabled.baseURL = "*.example.com"
         disabled.mocksResponse = true
         disabled.isEnabled = false
         var noEffect = MockRule()
-        noEffect.pattern = "example.com"
+        noEffect.baseURL = "*.example.com"
         var staging = MockRule()
         staging.name = "Staging"
-        staging.pattern = "api.example.com"
+        staging.baseURL = "api.example.com"
         staging.modifiesRequest = true
         staging.requestHost = "staging.example.com"
         var mock = MockRule()
-        mock.pattern = "example.com"
+        mock.baseURL = "*.example.com"
         mock.mocksResponse = true
 
         let outcome = await network.engine.run(request, rules: [disabled, noEffect, staging, mock], bodies: bodies)
@@ -852,7 +1102,7 @@ final class ExecutionTests: XCTestCase {
         model.loadDemoData()
         // A mock on the same domain: resending must reach the server anyway.
         var mock = MockRule()
-        mock.pattern = "example.com"
+        mock.baseURL = "*.example.com"
         mock.mocksResponse = true
         model.mocks.add(mock)
 
@@ -919,5 +1169,36 @@ final class ExecutionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(network.sent.withLock { $0.map(\.id) }, ["live-2"])
+
+        // A request this Mac did not run in this session (RCProxy Desktop relaunched): the active rules say what it got.
+        model.mocks.isEnabled = true
+        model.handle(.request(RequestItem(id: "earlier", fullURL: url, method: "GET", statusCode: 200), deviceID: DemoData.device.id))
+        XCTAssertEqual(model.selectedDevice?.record(withID: "earlier")?.note, .mocked(rule: rule.displayName))
+        model.handle(.request(RequestItem(id: "other", fullURL: "https://elsewhere.example.org/x", method: "GET", statusCode: 200), deviceID: DemoData.device.id))
+        XCTAssertNil(model.selectedDevice?.record(withID: "other")?.note)
+        // Nothing is assumed while the mocks are off.
+        model.mocks.isEnabled = false
+        model.handle(.request(RequestItem(id: "off", fullURL: url, method: "GET", statusCode: 200), deviceID: DemoData.device.id))
+        XCTAssertNil(model.selectedDevice?.record(withID: "off")?.note)
     }
+
+    func testNoteFromActiveRules() throws {
+        let suite = "RCProxyDesktopTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(defaults: defaults, engine: Network().engine, mocksDirectory: directory)
+        var staging = MockRule()
+        staging.name = "Staging"
+        staging.baseURL = "api.example.com"
+        staging.modifiesRequest = true
+        staging.requestHost = "staging.example.com"
+        model.mocks.add(staging)
+
+        XCTAssertEqual(
+            model.noteFromActiveRules(for: RequestItem(id: "1", fullURL: "https://api.example.com/v3/home", method: "GET")),
+            .modified(rule: "Staging", sentTo: "https://staging.example.com/v3/home")
+        )
+        XCTAssertNil(model.noteFromActiveRules(for: RequestItem(id: "2", fullURL: "https://other.example.com/v3/home", method: "GET")))
+    }
+
 }

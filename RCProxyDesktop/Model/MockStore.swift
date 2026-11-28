@@ -8,6 +8,29 @@ import Foundation
 import Observation
 import RCProxyCore
 
+extension MockRule {
+    /// Where a file of the rule is, as written in the configuration.
+    func filePath(_ kind: MockStore.BodyKind) -> String {
+        switch kind {
+        case .response: return responseBodyPath
+        case .request: return requestBodyPath
+        case .responseHeaders: return responseHeadersPath
+        }
+    }
+
+    mutating func setFilePath(_ path: String, for kind: MockStore.BodyKind) {
+        switch kind {
+        case .response: responseBodyPath = path
+        case .request: requestBodyPath = path
+        case .responseHeaders: responseHeadersPath = path
+        }
+    }
+
+    var filePaths: [String] {
+        MockStore.BodyKind.allCases.map(filePath)
+    }
+}
+
 /// Finds the body files of the rules. A plain value, so that requests can be answered away from the main actor.
 struct MockBodyResolver: Sendable, Equatable {
     /// The folder of the configuration file: relative paths start from it.
@@ -54,20 +77,30 @@ struct MockBodyResolver: Sendable, Equatable {
 }
 
 /// The rules. They live in a JSON configuration file, saved at every change and read again whenever
-/// it is edited outside of the app; their bodies live in JSON files, in a `bodies` folder next to it.
+/// it is edited outside of the app; their bodies live in JSON files, in a `mocks` folder next to it,
+/// in folders that follow the URL of the rule:
+///
+///     ~/.rcproxydesktop/mocks/api.example.com/v1/home/response-body.json
+///     ~/.rcproxydesktop/mocks/*.example.com/v1/home/request-body.json
 ///
 /// By default everything is in `~/.rcproxydesktop`: the configuration files, the bodies created by the
-/// app, and the copies of the bodies that were imported.
+/// app, and the copies of the bodies that were imported. When the URL of a rule changes, its files move.
 @MainActor
 @Observable
 final class MockStore {
 
-    enum BodyKind: Sendable {
-        case response, request
+    /// The files of a rule: its bodies, and the headers of its response.
+    enum BodyKind: Sendable, CaseIterable {
+        case response, request, responseHeaders
     }
 
     var rules: [MockRule] = [] {
-        didSet { if rules != oldValue, !isLoading { save() } }
+        didSet {
+            if rules != oldValue, !isLoading {
+                writeHeaderFiles()
+                save()
+            }
+        }
     }
     /// Turns every rule off at once, without losing which ones were enabled.
     var isEnabled: Bool {
@@ -88,6 +121,10 @@ final class MockStore {
     /// The configuration file as it was last read or written here.
     @ObservationIgnored private var lastSignature: FileSignature?
     @ObservationIgnored private var watcher: Timer?
+    /// Why a headers file could not be read, by rule.
+    private var headerProblems: [MockRule.ID: String] = [:]
+    /// The headers files as they were last read or written here, by path.
+    @ObservationIgnored private var headerSignatures: [String: FileSignature] = [:]
 
     private enum Key {
         static let enabled = "mocks.enabled"
@@ -150,7 +187,8 @@ final class MockStore {
         let name = MockConfigFile.defaultName
         guard files.fileExists(atPath: previous.appendingPathComponent(name).path),
               !files.fileExists(atPath: folder.appendingPathComponent(name).path),
-              !files.fileExists(atPath: folder.appendingPathComponent("bodies").path) else { return }
+              !files.fileExists(atPath: folder.appendingPathComponent("bodies").path),
+              !files.fileExists(atPath: folder.appendingPathComponent("mocks").path) else { return }
         do {
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
             try files.moveItem(at: previous.appendingPathComponent(name), to: folder.appendingPathComponent(name))
@@ -184,10 +222,18 @@ final class MockStore {
         MockBodyResolver(baseDirectory: configURL.deletingLastPathComponent())
     }
 
-    /// Where the body files created or imported by the app go: next to the configuration file.
-    var bodiesDirectory: URL {
+    /// Where the body files created or imported by the app go, next to the configuration file.
+    var mocksDirectory: URL {
+        configURL.deletingLastPathComponent().appendingPathComponent("mocks", isDirectory: true)
+    }
+
+    /// Where they went before they followed the URLs. Their files are moved to `mocksDirectory`.
+    private var legacyBodiesDirectory: URL {
         configURL.deletingLastPathComponent().appendingPathComponent("bodies", isDirectory: true)
     }
+
+    /// Posted before body files move: what is being typed has to be written to them first.
+    static let bodiesWillMove = Notification.Name("MockStore.bodiesWillMove")
 
     var usesDefaultConfig: Bool {
         configURL.standardizedFileURL == defaultConfigURL.standardizedFileURL
@@ -198,6 +244,7 @@ final class MockStore {
         let resolver = bodies
         if rule.mocksResponse, !rule.responseBodyPath.isEmpty, !resolver.fileExists(at: rule.responseBodyPath) { return true }
         if rule.modifiesRequest, rule.replacesRequestBody, !rule.requestBodyPath.isEmpty, !resolver.fileExists(at: rule.requestBodyPath) { return true }
+        if rule.mocksResponse, headerProblems[rule.id] != nil { return true }
         return false
     }
 
@@ -230,8 +277,9 @@ final class MockStore {
         if selectedRuleID == id {
             selectedRuleID = rules.indices.contains(index) ? rules[index].id : rules.last?.id
         }
-        // The files of the bodies folder used by this rule go with it, unless another rule uses them.
-        for path in [removed.responseBodyPath, removed.requestBodyPath] where !path.isEmpty {
+        // The files of the mocks folder used by this rule go with it, unless another rule uses them.
+        headerProblems[removed.id] = nil
+        for path in removed.filePaths where !path.isEmpty {
             guard let url = bodies.url(for: path), isManaged(url), !isReferenced(path),
                   !isUsedByAnotherConfiguration(url) else { continue }
             if isIsolated {
@@ -239,6 +287,7 @@ final class MockStore {
             } else {
                 try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
             }
+            removeEmptyFolders(from: url.deletingLastPathComponent())
         }
     }
 
@@ -248,17 +297,20 @@ final class MockStore {
         copy.id = UUID()
         copy.name = copy.displayName + " copy"
         // Bodies created by the app are duplicated too: editing the copy must not change the original.
-        copy.responseBodyPath = duplicatedBody(at: copy.responseBodyPath, name: copy.displayName, kind: .response)
-        copy.requestBodyPath = duplicatedBody(at: copy.requestBodyPath, name: copy.displayName, kind: .request)
+        // Same URL, same folder: the copy gets `response-body-2.json`.
+        copy.responseBodyPath = duplicatedBody(of: copy, kind: .response)
+        copy.requestBodyPath = duplicatedBody(of: copy, kind: .request)
+        copy.responseHeadersPath = duplicatedBody(of: copy, kind: .responseHeaders)
         rules.insert(copy, at: index + 1)
         selectedRuleID = copy.id
     }
 
-    private func duplicatedBody(at path: String, name: String, kind: BodyKind) -> String {
+    private func duplicatedBody(of rule: MockRule, kind: BodyKind) -> String {
+        let path = rule.filePath(kind)
         guard let source = bodies.url(for: path), isManaged(source), let data = try? Data(contentsOf: source) else { return path }
-        let destination = newBodyURL(named: name, kind: kind)
+        let destination = freeBodyURL(for: rule, kind: kind)
         do {
-            try FileManager.default.createDirectory(at: bodiesDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: destination, options: .atomic)
             return bodies.path(for: destination)
         } catch {
@@ -270,97 +322,188 @@ final class MockStore {
 
     func bodyPath(of ruleID: MockRule.ID, kind: BodyKind) -> String {
         guard let rule = rules.first(where: { $0.id == ruleID }) else { return "" }
-        return kind == .response ? rule.responseBodyPath : rule.requestBodyPath
+        return rule.filePath(kind)
     }
 
     func setBodyPath(_ path: String, for ruleID: MockRule.ID, kind: BodyKind) {
         guard let index = rules.firstIndex(where: { $0.id == ruleID }) else { return }
-        switch kind {
-        case .response: rules[index].responseBodyPath = path
-        case .request: rules[index].requestBodyPath = path
-        }
+        rules[index].setFilePath(path, for: kind)
     }
 
-    /// Uses an existing file as the body of a rule. The file is copied to the bodies folder, so that
-    /// everything the rules need stays together; the original is left untouched.
+    /// Uses an existing file as the body of a rule. The file is copied to the folder of the URL of the
+    /// rule, so that everything the rules need stays together; the original is left untouched.
+    /// A file of the configuration folder that the app does not manage is used where it is.
     func importBodyFile(_ url: URL, for ruleID: MockRule.ID, kind: BodyKind) throws {
-        setBodyPath(try importedPath(for: url), for: ruleID, kind: kind)
-    }
-
-    /// The path, as written in the configuration, of a file brought into the bodies folder.
-    /// A file that already lives next to the configuration is used where it is.
-    private func importedPath(for source: URL) throws -> String {
-        let source = source.standardizedFileURL
+        guard let rule = rules.first(where: { $0.id == ruleID }) else { throw CocoaError(.fileNoSuchFile) }
+        let source = url.standardizedFileURL
         let configDirectory = configURL.deletingLastPathComponent().standardizedFileURL.path
-        if source.path.hasPrefix(configDirectory + "/") {
-            return bodies.path(for: source)
+        if source.path.hasPrefix(configDirectory + "/"), !isManaged(source) {
+            setBodyPath(bodies.path(for: source), for: ruleID, kind: kind)
+            return
         }
         let data = try Data(contentsOf: source)
-        try FileManager.default.createDirectory(at: bodiesDirectory, withIntermediateDirectories: true)
 
-        let name = source.deletingPathExtension().lastPathComponent
-        let suffix = source.pathExtension.isEmpty ? "" : ".\(source.pathExtension)"
-        var candidate = bodiesDirectory.appendingPathComponent(name + suffix)
-        var number = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            // Same name, same content: this file was already imported.
-            if (try? Data(contentsOf: candidate)) == data {
-                return bodies.path(for: candidate)
-            }
-            candidate = bodiesDirectory.appendingPathComponent("\(name)-\(number)\(suffix)")
-            number += 1
+        // The file the rule already has gets the new content, when it is its own and where it belongs.
+        let destination: URL
+        if let current = bodies.url(for: bodyPath(of: ruleID, kind: kind)), current != source,
+           isWellPlaced(current, rule: rule, kind: kind), !isReferenced(current, byOtherThan: ruleID) {
+            destination = current
+        } else {
+            destination = freeBodyURL(for: rule, kind: kind)
         }
-        try data.write(to: candidate, options: .atomic)
-        return bodies.path(for: candidate)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: destination, options: .atomic)
+        setBodyPath(bodies.path(for: destination), for: ruleID, kind: kind)
     }
 
-    /// Creates a body file next to the configuration, and points the rule at it. Returns its path.
+    /// Creates the body file of a rule, in the folder of its URL, and points the rule at it. Returns its path.
     @discardableResult
     func createBodyFile(for ruleID: MockRule.ID, kind: BodyKind, text: String) throws -> String {
         guard let rule = rules.first(where: { $0.id == ruleID }) else { throw CocoaError(.fileNoSuchFile) }
-        let url = newBodyURL(named: rule.displayName, kind: kind)
-        try FileManager.default.createDirectory(at: bodiesDirectory, withIntermediateDirectories: true)
+        let url = freeBodyURL(for: rule, kind: kind)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: url, options: .atomic)
         let path = bodies.path(for: url)
         setBodyPath(path, for: ruleID, kind: kind)
         return path
     }
 
-    /// A free file name in the bodies folder, after the name of the rule: `home-empty.json`.
-    private func newBodyURL(named name: String, kind: BodyKind) -> URL {
-        let base = Self.slug(name) + (kind == .request ? "-request" : "")
-        var candidate = bodiesDirectory.appendingPathComponent("\(base).json")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = bodiesDirectory.appendingPathComponent("\(base)-\(suffix).json")
-            suffix += 1
+    static func fileName(for kind: BodyKind) -> String {
+        switch kind {
+        case .response: return "response-body.json"
+        case .request: return "request-body.json"
+        case .responseHeaders: return "response-headers.json"
+        }
+    }
+
+    /// Where a body of a rule belongs: `mocks/api.example.com/v1/home/response-body.json`.
+    func conventionalBodyURL(for rule: MockRule, kind: BodyKind) -> URL {
+        Self.conventionalURL(for: rule, kind: kind, in: mocksDirectory)
+    }
+
+    private static func conventionalURL(for rule: MockRule, kind: BodyKind, in mocks: URL) -> URL {
+        var url = mocks
+        for component in rule.urlPattern.folderComponents {
+            url.appendPathComponent(component, isDirectory: true)
+        }
+        return url.appendingPathComponent(fileName(for: kind))
+    }
+
+    /// The file a new body of a rule gets: `response-body.json`, or `response-body-2.json`… when
+    /// another rule of the same URL already has it.
+    func freeBodyURL(for rule: MockRule, kind: BodyKind) -> URL {
+        Self.freeURL(after: conventionalBodyURL(for: rule, kind: kind)) { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    private static func freeURL(after first: URL, isTaken: (URL) -> Bool) -> URL {
+        let folder = first.deletingLastPathComponent()
+        let stem = first.deletingPathExtension().lastPathComponent
+        var candidate = first
+        var number = 2
+        while isTaken(candidate) {
+            candidate = folder.appendingPathComponent("\(stem)-\(number).json")
+            number += 1
         }
         return candidate
     }
 
-    /// `GET /v3/home (empty)` → `get-v3-home-empty`
-    static func slug(_ name: String) -> String {
-        var slug = ""
-        for scalar in name.lowercased().unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar), scalar.isASCII {
-                slug.unicodeScalars.append(scalar)
-            } else if !slug.isEmpty, !slug.hasSuffix("-") {
-                slug.append("-")
-            }
+    /// In the folder of the URL of the rule, under its name: `response-body.json`, `response-body-2.json`…
+    private func isWellPlaced(_ url: URL, rule: MockRule, kind: BodyKind) -> Bool {
+        let first = conventionalBodyURL(for: rule, kind: kind)
+        guard url.pathExtension == "json",
+              url.deletingLastPathComponent().standardizedFileURL.path == first.deletingLastPathComponent().standardizedFileURL.path else {
+            return false
         }
-        while slug.hasSuffix("-") { slug.removeLast() }
-        return slug.isEmpty ? "body" : String(slug.prefix(48))
+        let stem = first.deletingPathExtension().lastPathComponent
+        let name = url.deletingPathExtension().lastPathComponent
+        return name == stem || (name.hasPrefix(stem + "-") && Int(name.dropFirst(stem.count + 1)) != nil)
     }
 
-    /// Created or imported by the app: in the bodies folder of the configuration.
+    /// Moves the body files of a rule to the folder of its URL, when the URL changed. Called once the
+    /// URL is typed, not at every keystroke. Files the app does not manage are left where they are.
+    func relocateBodies(of ruleID: MockRule.ID) {
+        guard let current = rules.first(where: { $0.id == ruleID }),
+              BodyKind.allCases.contains(where: { needsMove(current, kind: $0) }) else { return }
+        // What is being typed goes to the files before they move.
+        NotificationCenter.default.post(name: Self.bodiesWillMove, object: self)
+        guard let index = rules.firstIndex(where: { $0.id == ruleID }) else { return }
+        var rule = rules[index]
+        let files = FileManager.default
+        for kind in BodyKind.allCases where needsMove(rule, kind: kind) {
+            let path = rule.filePath(kind)
+            guard let source = bodies.url(for: path) else { continue }
+            let destination = freeBodyURL(for: rule, kind: kind)
+            do {
+                try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                // A file shared with another rule stays for it: this rule gets a copy.
+                if isReferenced(source, byOtherThan: ruleID) || isUsedByAnotherConfiguration(source) {
+                    try files.copyItem(at: source, to: destination)
+                } else {
+                    try files.moveItem(at: source, to: destination)
+                    removeEmptyFolders(from: source.deletingLastPathComponent())
+                }
+            } catch {
+                continue
+            }
+            let newPath = bodies.path(for: destination)
+            rule.setFilePath(newPath, for: kind)
+        }
+        if let index = rules.firstIndex(where: { $0.id == ruleID }) {
+            rules[index] = rule
+        }
+    }
+
+    /// Moves the files of every rule that are not where their URL says.
+    func relocateAllBodies() {
+        for id in rules.map(\.id) {
+            relocateBodies(of: id)
+        }
+    }
+
+    private func needsMove(_ rule: MockRule, kind: BodyKind) -> Bool {
+        let path = rule.filePath(kind)
+        guard let url = bodies.url(for: path), isManaged(url), FileManager.default.fileExists(atPath: url.path) else { return false }
+        return !isWellPlaced(url, rule: rule, kind: kind)
+    }
+
+    /// Removes the folders left empty in the mocks folder (never the mocks folder itself).
+    private func removeEmptyFolders(from folder: URL) {
+        let files = FileManager.default
+        let mocks = mocksDirectory.standardizedFileURL.path
+        let legacy = legacyBodiesDirectory.standardizedFileURL.path
+        var folder = folder.standardizedFileURL
+        while folder.path.hasPrefix(mocks + "/") || folder.path.hasPrefix(legacy + "/") || folder.path == legacy,
+              let content = try? files.contentsOfDirectory(atPath: folder.path),
+              content.allSatisfy({ $0 == ".DS_Store" }) {
+            try? files.removeItem(at: folder)
+            folder = folder.deletingLastPathComponent().standardizedFileURL
+        }
+    }
+
+    /// The file a body typed for a rule would be written to, for display.
+    func expectedBodyPath(for ruleID: MockRule.ID, kind: BodyKind) -> String {
+        guard let rule = rules.first(where: { $0.id == ruleID }) else { return "" }
+        return (freeBodyURL(for: rule, kind: kind).path as NSString).abbreviatingWithTildeInPath
+    }
+
+    /// Created or imported by the app: in the mocks folder of the configuration (or in its bodies
+    /// folder, where they went before).
     private func isManaged(_ url: URL) -> Bool {
-        url.standardizedFileURL.path.hasPrefix(bodiesDirectory.standardizedFileURL.path + "/")
+        let path = url.standardizedFileURL.path
+        return [mocksDirectory, legacyBodiesDirectory].contains { path.hasPrefix($0.standardizedFileURL.path + "/") }
+    }
+
+    private func isReferenced(_ url: URL, byOtherThan ruleID: MockRule.ID) -> Bool {
+        let url = url.standardizedFileURL
+        return rules.contains { rule in
+            rule.id != ruleID && rule.filePaths.contains { bodies.url(for: $0) == url }
+        }
     }
 
     private func isReferenced(_ path: String) -> Bool {
         guard let url = bodies.url(for: path) else { return false }
         return rules.contains { rule in
-            [rule.responseBodyPath, rule.requestBodyPath].contains { bodies.url(for: $0) == url }
+            rule.filePaths.contains { bodies.url(for: $0) == url }
         }
     }
 
@@ -373,11 +516,127 @@ final class MockStore {
         for file in files where file.pathExtension.lowercased() == "json" && file.lastPathComponent != configURL.lastPathComponent {
             guard let data = try? Data(contentsOf: file), let others = try? MockConfigFile.decode(data) else { continue }
             let isUsed = others.contains { rule in
-                [rule.responseBodyPath, rule.requestBodyPath].contains { resolver.url(for: $0) == url }
+                rule.filePaths.contains { resolver.url(for: $0) == url }
             }
             if isUsed { return true }
         }
         return false
+    }
+
+    // MARK: Headers files
+
+    /// Why the headers file of a rule could not be read (missing, or not a JSON object), by rule.
+    func headerProblem(for ruleID: MockRule.ID) -> String? {
+        headerProblems[ruleID]
+    }
+
+    /// Gives a headers file to the rules that mock a response and have a URL, then writes the headers
+    /// that changed. Called before the configuration file is saved.
+    private func writeHeaderFiles() {
+        let wasLoading = isLoading
+        isLoading = true
+        for index in rules.indices where rules[index].mocksResponse && rules[index].responseHeadersPath.isEmpty
+            && !rules[index].urlPattern.isEmpty {
+            rules[index].responseHeadersPath = bodies.path(for: freeBodyURL(for: rules[index], kind: .responseHeaders))
+        }
+        isLoading = wasLoading
+
+        for index in rules.indices where !rules[index].responseHeadersPath.isEmpty {
+            guard let url = bodies.url(for: rules[index].responseHeadersPath) else { continue }
+            let key = url.standardizedFileURL.path
+            // A file this store never read (imported, copied, moved, or written by hand): it is the
+            // source of the headers, not the other way round.
+            if headerSignatures[key] == nil, FileManager.default.fileExists(atPath: url.path) {
+                isLoading = true
+                headerSignatures[key] = FileSignature(url)
+                do {
+                    rules[index].responseHeaders = try MockConfigFile.decodeHeadersFile(try Data(contentsOf: url))
+                    headerProblems[rules[index].id] = nil
+                } catch {
+                    headerProblems[rules[index].id] = error.localizedDescription
+                }
+                isLoading = wasLoading
+                continue
+            }
+            let rule = rules[index]
+            let content = MockConfigFile.headersFileContent(rule.responseHeaders)
+            // A file that could not be read is left alone, until headers are typed for it.
+            if headerProblems[rule.id] != nil, rule.responseHeaders.dictionary.isEmpty { continue }
+            // The same headers, maybe formatted another way: the file stays as it is.
+            if let data = try? Data(contentsOf: url), let onDisk = try? MockConfigFile.decodeHeadersFile(data),
+               MockConfigFile.headersFileContent(onDisk) == content {
+                headerSignatures[url.standardizedFileURL.path] = FileSignature(url)
+                continue
+            }
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(content.utf8).write(to: url, options: .atomic)
+                headerSignatures[url.standardizedFileURL.path] = FileSignature(url)
+                headerProblems[rule.id] = nil
+            } catch {
+                headerProblems[rule.id] = "Could not save: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Reads the headers files of the rules. `changedOnly`: only those edited outside of the app since.
+    private func readHeaderFiles(changedOnly: Bool) {
+        let wasLoading = isLoading
+        isLoading = true
+        defer { isLoading = wasLoading }
+        for index in rules.indices {
+            let id = rules[index].id
+            guard let url = bodies.url(for: rules[index].responseHeadersPath) else {
+                headerProblems[id] = nil
+                continue
+            }
+            let key = url.standardizedFileURL.path
+            let signature = FileSignature(url)
+            if changedOnly, signature == headerSignatures[key], signature != nil || headerProblems[id] != nil { continue }
+            headerSignatures[key] = signature
+            guard signature != nil else {
+                rules[index].responseHeaders = []
+                headerProblems[id] = "File not found"
+                continue
+            }
+            do {
+                rules[index].responseHeaders = try MockConfigFile.decodeHeadersFile(try Data(contentsOf: url))
+                headerProblems[id] = nil
+            } catch {
+                headerProblems[id] = error.localizedDescription
+            }
+        }
+    }
+
+    /// Uses an existing JSON file as the headers of the response of a rule: it is copied to the folder of
+    /// the URL of the rule, the original is left untouched.
+    func importHeadersFile(_ url: URL, for ruleID: MockRule.ID) throws {
+        guard let index = rules.firstIndex(where: { $0.id == ruleID }) else { throw CocoaError(.fileNoSuchFile) }
+        let data = try Data(contentsOf: url)
+        let headers = try MockConfigFile.decodeHeadersFile(data)
+        let rule = rules[index]
+        let destination: URL
+        if let current = bodies.url(for: rule.responseHeadersPath), current != url.standardizedFileURL,
+           isWellPlaced(current, rule: rule, kind: .responseHeaders), !isReferenced(current, byOtherThan: ruleID) {
+            destination = current
+        } else {
+            destination = freeBodyURL(for: rule, kind: .responseHeaders)
+        }
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: destination, options: .atomic)
+        headerSignatures[destination.standardizedFileURL.path] = FileSignature(destination)
+        headerProblems[ruleID] = nil
+        rules[index].responseHeadersPath = bodies.path(for: destination)
+        rules[index].responseHeaders = headers
+    }
+
+    /// Writes the headers of a rule to its file, that was not there or could not be read.
+    func createHeadersFile(for ruleID: MockRule.ID) throws {
+        guard let rule = rules.first(where: { $0.id == ruleID }), let url = bodies.url(for: rule.responseHeadersPath) else { return }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(MockConfigFile.headersFileContent(rule.responseHeaders).utf8).write(to: url, options: .atomic)
+        headerSignatures[url.standardizedFileURL.path] = FileSignature(url)
+        headerProblems[ruleID] = nil
     }
 
     // MARK: Configuration file
@@ -408,7 +667,7 @@ final class MockStore {
     }
 
     /// Adds the rules of another configuration file to the current ones, and copies their bodies to
-    /// the bodies folder. Returns the number of rules added.
+    /// the folders of their URLs. Returns the number of rules added.
     @discardableResult
     func importRules(from url: URL) throws -> Int {
         var imported = try MockConfigFile.decode(try Data(contentsOf: url))
@@ -416,18 +675,27 @@ final class MockStore {
         let target = bodies
 
         /// A body that cannot be copied (missing file) keeps pointing at where it should be.
-        func importedBody(_ path: String) -> String {
+        func importedBody(of rule: MockRule, kind: BodyKind) -> String {
+            let path = rule.filePath(kind)
             guard let body = source.url(for: path) else { return path }
-            if source.fileExists(at: path), let copied = try? importedPath(for: body) { return copied }
-            return target.path(for: body)
+            guard source.fileExists(at: path), let data = try? Data(contentsOf: body) else { return target.path(for: body) }
+            let destination = freeBodyURL(for: rule, kind: kind)
+            do {
+                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: destination, options: .atomic)
+                return target.path(for: destination)
+            } catch {
+                return target.path(for: body)
+            }
         }
 
         for index in imported.indices {
             if rules.contains(where: { $0.id == imported[index].id }) {
                 imported[index].id = UUID()
             }
-            imported[index].responseBodyPath = importedBody(imported[index].responseBodyPath)
-            imported[index].requestBodyPath = importedBody(imported[index].requestBodyPath)
+            imported[index].responseBodyPath = importedBody(of: imported[index], kind: .response)
+            imported[index].requestBodyPath = importedBody(of: imported[index], kind: .request)
+            imported[index].responseHeadersPath = importedBody(of: imported[index], kind: .responseHeaders)
         }
         guard !imported.isEmpty else { return 0 }
         rules.append(contentsOf: imported)
@@ -436,37 +704,37 @@ final class MockStore {
     }
 
     /// Writes a copy of the rules meant to be shared: the configuration file, and every body copied to
-    /// a `bodies` folder next to it, so that the whole folder can be sent or committed as it is.
+    /// a `mocks` folder next to it, in the folders of the URLs, so that the whole folder can be sent
+    /// or committed as it is.
     func export(to url: URL) throws {
         let directory = url.deletingLastPathComponent()
-        let exportedBodies = directory.appendingPathComponent("bodies", isDirectory: true)
+        let exportedMocks = directory.appendingPathComponent("mocks", isDirectory: true)
         let resolver = bodies
-        var names: [URL: String] = [:]
-        var usedNames = Set<String>()
+        var copies: [URL: String] = [:]
+        var used = Set<String>()
 
-        func exportedPath(_ path: String) throws -> String {
+        func exportedPath(of rule: MockRule, kind: BodyKind) throws -> String {
+            let path = rule.filePath(kind)
             guard let source = resolver.url(for: path), resolver.fileExists(at: path) else { return path }
-            if let name = names[source] { return "bodies/\(name)" }
-            var name = source.lastPathComponent
-            var suffix = 2
-            while usedNames.contains(name) {
-                name = "\(source.deletingPathExtension().lastPathComponent)-\(suffix).\(source.pathExtension)"
-                suffix += 1
+            if let copy = copies[source] { return copy }
+            let destination = Self.freeURL(after: Self.conventionalURL(for: rule, kind: kind, in: exportedMocks)) {
+                used.contains($0.standardizedFileURL.path)
             }
-            usedNames.insert(name)
-            names[source] = name
-            let destination = exportedBodies.appendingPathComponent(name)
+            used.insert(destination.standardizedFileURL.path)
             if destination.standardizedFileURL != source {
-                try FileManager.default.createDirectory(at: exportedBodies, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(contentsOf: source).write(to: destination, options: .atomic)
             }
-            return "bodies/\(name)"
+            let relative = MockBodyResolver(baseDirectory: directory).path(for: destination)
+            copies[source] = relative
+            return relative
         }
 
         var exported = rules
         for index in exported.indices {
-            exported[index].responseBodyPath = try exportedPath(exported[index].responseBodyPath)
-            exported[index].requestBodyPath = try exportedPath(exported[index].requestBodyPath)
+            exported[index].responseBodyPath = try exportedPath(of: exported[index], kind: .response)
+            exported[index].requestBodyPath = try exportedPath(of: exported[index], kind: .request)
+            exported[index].responseHeadersPath = try exportedPath(of: exported[index], kind: .responseHeaders)
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data(MockConfigFile.encode(exported).utf8).write(to: url, options: .atomic)
@@ -476,6 +744,8 @@ final class MockStore {
     func reloadIfChanged() {
         if FileSignature(configURL) != lastSignature {
             load()
+        } else {
+            readHeaderFiles(changedOnly: true)
         }
     }
 
@@ -484,7 +754,19 @@ final class MockStore {
         load()
     }
 
+    /// Reads the configuration file, then moves the bodies that are not where their URL says
+    /// (rules written by hand, or before the bodies followed the URLs).
     private func load() {
+        loadFile()
+        relocateAllBodies()
+        // Headers written in the configuration file (by hand, or before they had files): they get theirs.
+        if rules.contains(where: { $0.mocksResponse && $0.responseHeadersPath.isEmpty && !$0.urlPattern.isEmpty }) {
+            writeHeaderFiles()
+            save()
+        }
+    }
+
+    private func loadFile() {
         isLoading = true
         defer { isLoading = false }
         lastSignature = FileSignature(configURL)
@@ -498,6 +780,7 @@ final class MockStore {
         do {
             rules = try MockConfigFile.decode(try Data(contentsOf: configURL))
             configError = nil
+            readHeaderFiles(changedOnly: false)
         } catch {
             // Keep the rules loaded before: a typo made in an editor must not empty the window.
             configError = error.localizedDescription
@@ -555,8 +838,9 @@ final class MockStore {
             rule.id = old.id ?? UUID()
             rule.name = old.name ?? ""
             rule.isEnabled = old.isEnabled ?? true
-            rule.matchKind = old.matchKind.flatMap(MockRule.MatchKind.init(rawValue:)) ?? .domain
-            rule.pattern = old.pattern ?? ""
+            let target = MockRule.legacyTarget(match: old.matchKind, pattern: old.pattern ?? "")
+            rule.baseURL = target.baseURL
+            rule.path = target.path
             rule.method = old.method ?? ""
             rule.modifiesRequest = old.modifiesRequest ?? false
             rule.requestURL = old.requestURL ?? ""

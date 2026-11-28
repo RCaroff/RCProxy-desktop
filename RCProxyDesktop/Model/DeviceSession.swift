@@ -110,6 +110,16 @@ final class DeviceSession: Identifiable {
         }
     }
 
+    /// Apps embedding RCProxy 4.1 or later hand their requests over to this Mac.
+    var handsRequestsOver: Bool {
+        guard let version = info?.libraryVersion else { return true }
+        return version.compare("4.1", options: .numeric) != .orderedAscending
+    }
+
+    func note(for id: String) -> RecordNote? {
+        notes[id]
+    }
+
     /// Remembers what this Mac did to a request, and shows it if the request is already listed.
     func setNote(_ note: RecordNote, for id: String) {
         notes[id] = note

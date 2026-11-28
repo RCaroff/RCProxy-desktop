@@ -234,7 +234,8 @@ struct BodyView: View {
 
     /// Editable text is parsed again at every change; received bodies only when the body changes.
     private var taskIdentity: String {
-        if let text = editableText { return identity + "\u{0}" + text.wrappedValue }
+        // A hash rather than the text itself: building a string of several megabytes at every change lags.
+        if let text = editableText { return "\(identity)\u{0}\(text.wrappedValue.count)\u{0}\(text.wrappedValue.hashValue)" }
         return identity
     }
 

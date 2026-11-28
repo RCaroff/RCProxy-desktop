@@ -10,10 +10,19 @@ import SwiftUI
 struct AppCommands: Commands {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(RequestsLayout.storageKey) private var layout: RequestsLayout = .sideBySide
+    /// The bodies of mocks shown in the key window, if any: ⌘S saves them there.
+    @FocusedValue(\.mockDocuments) private var mockDocuments
 
     var body: some Commands {
         // A single window: nothing to create.
         CommandGroup(replacing: .newItem) {}
+
+        CommandGroup(before: .toolbar) {
+            Button(layout.toggled.title) { layout = layout.toggled }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+            Divider()
+        }
 
         CommandGroup(after: .pasteboard) {
             Divider()
@@ -28,14 +37,21 @@ struct AppCommands: Commands {
             .keyboardShortcut("c", modifiers: [.command, .shift])
         }
 
-        CommandGroup(after: .saveItem) {
-            Button("Save Response Body…") {
-                withSelectedRecord { BodyText.save($0.item.responseBodyData, name: "\($0.exportName)_response-body") }
-            }
-            .keyboardShortcut("s")
-        }
-
+        // The app has no File menu: saving lives here. In a window showing bodies of mocks, ⌘S saves them
+        // (the window also handles it by itself); elsewhere, it saves the response body of the selected request.
         CommandMenu("Requests") {
+            if let mockDocuments {
+                Button("Save Body") { mockDocuments.saveAll() }
+                    .keyboardShortcut("s")
+            } else {
+                Button("Save Response Body…") {
+                    withSelectedRecord { BodyText.save($0.item.responseBodyData, name: "\($0.exportName)_response-body") }
+                }
+                .keyboardShortcut("s")
+            }
+
+            Divider()
+
             Button("Clear") {
                 model.clearSelectedDevice()
             }
