@@ -14,9 +14,15 @@ import UniformTypeIdentifiers
 struct BodyView: View {
 
     enum Mode: String, CaseIterable, Identifiable {
-        case tree, text
+        case tree, text, split
         var id: String { rawValue }
-        var title: String { self == .tree ? "Tree" : "Text" }
+        var title: String {
+            switch self {
+            case .tree: "Tree"
+            case .text: "Text"
+            case .split: "Split"
+            }
+        }
     }
 
     private enum Source {
@@ -68,7 +74,7 @@ struct BodyView: View {
     var body: some View {
         VStack(spacing: 0) {
             if find.isActive, showsFind {
-                FindBar(find: find, scopes: [findScope], isFocused: $isFindFieldFocused)
+                FindBar(find: find, scopes: findScopes, isFocused: $isFindFieldFocused)
                 Divider()
             }
             if let text = editableText {
@@ -90,15 +96,22 @@ struct BodyView: View {
         .onDisappear {
             if FindTarget.shared.current == findTargetID { FindTarget.shared.current = nil }
         }
-        .onChange(of: findScope, initial: true) { _, scope in find.setScope(scope) }
+        .onChange(of: findScopes, initial: true) { _, scopes in
+            if scopes.count == 1, let scope = scopes.first { find.setScope(scope) }
+        }
         .onChange(of: identity) { find.stop() }
     }
 
     // MARK: Find
 
-    /// The pane displayed is the one searched.
-    private var findScope: FindModel.Scope {
-        mode.wrappedValue == .tree && showsTreeControls ? .tree : .text
+    /// The panes displayed are the ones searched.
+    private var findScopes: [FindModel.Scope] {
+        guard showsTreeControls else { return [.text] }
+        switch mode.wrappedValue {
+        case .tree: return [.tree]
+        case .text: return [.text]
+        case .split: return [.text, .tree]
+        }
     }
 
     /// Text to search: the one displayed in the text pane.
@@ -127,6 +140,13 @@ struct BodyView: View {
     private func textView(_ view: CodeTextView) -> CodeTextView {
         view.findHighlights(find.isActive ? find.textMatches : [], current: find.isActive ? find.textMatchIndex : nil,
                             navigation: find.textNavigation)
+            .revealHighlight(mode.wrappedValue == .split ? find.revealedRange : nil, navigation: find.revealNavigation)
+    }
+
+    /// In the split view, a double-click on a tree line shows the node in the text.
+    private func treeView(split: Bool) -> JSONTreeView {
+        JSONTreeView(tree: tree, focusedNode: find.isActive ? find.focusedTreeNode : nil,
+                        onDoubleClick: split ? { node in find.revealInText(node) } : nil)
     }
 
     // MARK: Reading
@@ -139,10 +159,18 @@ struct BodyView: View {
         case .json(_, let text):
             toolbar(isJSON: true)
             Divider()
-            if readingMode == .tree {
-                JSONTreeView(tree: tree, focusedNode: find.isActive ? find.focusedTreeNode : nil)
-            } else {
+            switch readingMode {
+            case .tree:
+                treeView(split: false)
+            case .text:
                 textView(CodeTextView(text: text))
+            case .split:
+                HSplitView {
+                    textView(CodeTextView(text: text))
+                        .frame(minWidth: 200)
+                    treeView(split: true)
+                        .frame(minWidth: 200)
+                }
             }
         case .text(let text):
             toolbar(isJSON: false)
@@ -171,8 +199,15 @@ struct BodyView: View {
         Divider()
         if editingMode == .text {
             textView(CodeTextView(text: text, errorLine: problem?.line))
+        } else if editingMode == .split {
+            HSplitView {
+                textView(CodeTextView(text: text, errorLine: problem?.line))
+                    .frame(minWidth: 200)
+                splitTreePane
+                    .frame(minWidth: 200)
+            }
         } else if case .json = content {
-            JSONTreeView(tree: tree, focusedNode: find.isActive ? find.focusedTreeNode : nil)
+            treeView(split: false)
         } else if let problem {
             ContentUnavailableView {
                 Label("Invalid JSON", systemImage: "exclamationmark.triangle")
@@ -187,6 +222,24 @@ struct BodyView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView("Empty Body", systemImage: "doc", description: Text("Switch to Text to write it."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Tree side of the split editor: the tree, or why there is none.
+    @ViewBuilder
+    private var splitTreePane: some View {
+        if case .json = content {
+            treeView(split: true)
+        } else if let problem {
+            ContentUnavailableView {
+                Label("Invalid JSON", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text("\(problem.message.prefix(1).uppercased() + problem.message.dropFirst()), \(problem.location).")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView("Empty Body", systemImage: "doc")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -222,7 +275,7 @@ struct BodyView: View {
                 .fixedSize()
 
                 // Nothing to expand while the text being edited is not valid JSON.
-                if mode.wrappedValue == .tree, showsTreeControls {
+                if mode.wrappedValue != .text, showsTreeControls {
                     Button {
                         tree.expandAll()
                     } label: {
@@ -253,7 +306,7 @@ struct BodyView: View {
                     .lineLimit(1)
                     .fixedSize()
                     .layoutPriority(1)
-                if case .json(_, let formatted) = content, editingMode == .text {
+                if case .json(_, let formatted) = content, editingMode != .tree {
                     Button("Format") { text.wrappedValue = formatted + "\n" }
                         .help("Indent the JSON")
                         .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) == formatted)

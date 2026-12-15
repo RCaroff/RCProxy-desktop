@@ -29,7 +29,14 @@ final class FindModel {
     /// Tree node of the current occurrence, selected and scrolled to.
     private(set) var focusedTreeNode: Int?
 
+    /// Text of the tree node last double-clicked, highlighted and scrolled to in the text.
+    private(set) var revealedRange: NSRange?
+    /// Bumped at each double-click, even on the same node: the text scrolls back to it.
+    private(set) var revealNavigation = 0
+
     @ObservationIgnored private var text = ""
+    /// Range of each tree node in the text, computed at the first double-click on a document.
+    @ObservationIgnored private var nodeRanges: [NSRange]?
     @ObservationIgnored private weak var tree: JSONTreeModel?
 
     static let maxTextMatches = 5_000
@@ -43,8 +50,22 @@ final class FindModel {
 
     /// The document changed (typed, reloaded): occurrences follow, without moving to them.
     func documentDidChange(text: String) {
+        if text != self.text {
+            nodeRanges = nil
+            revealedRange = nil
+        }
         self.text = text
         recompute(navigate: false)
+    }
+
+    /// Shows a tree node in the text: highlighted and scrolled to. False when the text doesn't match the tree.
+    @discardableResult
+    func revealInText(_ node: Int) -> Bool {
+        if nodeRanges == nil { nodeRanges = JSONTextIndex.ranges(in: text) }
+        guard let ranges = nodeRanges, ranges.count == tree?.nodes.count, ranges.indices.contains(node) else { return false }
+        revealedRange = ranges[node]
+        revealNavigation += 1
+        return true
     }
 
     func start() {

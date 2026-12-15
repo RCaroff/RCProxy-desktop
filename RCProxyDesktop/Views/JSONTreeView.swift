@@ -16,6 +16,8 @@ struct JSONTreeView: View {
     let tree: JSONTreeModel
     /// Node to select and scroll to (current occurrence of the find bar).
     var focusedNode: Int? = nil
+    /// Double-click on a line: shows the node in the text when set; otherwise expands or collapses it.
+    var onDoubleClick: ((Int) -> Void)? = nil
     @State private var selection: Int?
 
     var body: some View {
@@ -56,7 +58,10 @@ struct JSONTreeView: View {
                 menu(for: node)
             }
         } primaryAction: { identifiers in
-            if let identifier = identifiers.first {
+            guard let identifier = identifiers.first else { return }
+            if let onDoubleClick {
+                onDoubleClick(identifier)
+            } else {
                 tree.toggle(identifier)
             }
         }
@@ -82,6 +87,10 @@ struct JSONTreeView: View {
 
     @ViewBuilder
     private func menu(for node: JSONNode) -> some View {
+        if let onDoubleClick {
+            Button("Show in Text") { onDoubleClick(node.id) }
+            Divider()
+        }
         Button(node.value.isContainer ? "Copy as JSON" : "Copy Value") {
             Pasteboard.copy(node.value.copyText)
         }

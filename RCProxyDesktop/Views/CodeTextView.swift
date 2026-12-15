@@ -21,6 +21,9 @@ struct CodeTextView: NSViewRepresentable {
     private var currentFindMatch: Int?
     /// Changes when the find bar moves to an occurrence: only then is it selected and scrolled to (not while typing).
     private var findNavigation = 0
+    /// Text of a node picked in the tree, highlighted and scrolled to when `revealNavigation` changes.
+    private var revealedRange: NSRange?
+    private var revealNavigation = 0
     /// The standard find bar (⌘F) of the text view; off when the screen has its own.
     private var usesNativeFindBar = true
 
@@ -50,6 +53,14 @@ struct CodeTextView: NSViewRepresentable {
         return copy
     }
 
+    /// Highlights the text of a node picked in the tree, and scrolls to it each time `navigation` changes.
+    func revealHighlight(_ range: NSRange?, navigation: Int) -> CodeTextView {
+        var copy = self
+        copy.revealedRange = range
+        copy.revealNavigation = navigation
+        return copy
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -64,7 +75,8 @@ struct CodeTextView: NSViewRepresentable {
         view.setText(text)
         view.errorLine = errorLine
         view.textView.usesFindBar = usesNativeFindBar
-        view.setFindHighlights(findMatches, current: currentFindMatch, navigation: findNavigation)
+        view.setHighlights(findMatches, current: currentFindMatch, navigation: findNavigation,
+                           revealed: revealedRange, revealNavigation: revealNavigation)
         return view
     }
 
@@ -86,7 +98,8 @@ struct CodeTextView: NSViewRepresentable {
         }
         view.errorLine = errorLine
         view.textView.usesFindBar = usesNativeFindBar
-        view.setFindHighlights(findMatches, current: currentFindMatch, navigation: findNavigation)
+        view.setHighlights(findMatches, current: currentFindMatch, navigation: findNavigation,
+                           revealed: revealedRange, revealNavigation: revealNavigation)
     }
 
     /// Asks the editors to hand what was typed over to their bindings now, rather than after the pause.
@@ -283,33 +296,52 @@ final class CodeEditorView: NSView {
         gutter.needsDisplay = true
     }
 
-    // MARK: Find highlights
+    // MARK: Highlights
 
     private var appliedFindMatches: [NSRange] = []
     private var appliedCurrentMatch: Int?
     private var appliedNavigation = 0
+    private var appliedRevealed: NSRange?
+    private var appliedRevealNavigation = 0
 
-    /// Occurrences on a yellow background (temporary attributes: the JSON colors stay), the current one in orange,
-    /// selected and scrolled to when it changes.
-    func setFindHighlights(_ matches: [NSRange], current: Int?, navigation: Int) {
-        guard matches != appliedFindMatches || current != appliedCurrentMatch || navigation != appliedNavigation else { return }
-        let navigated = navigation != appliedNavigation
-        appliedNavigation = navigation
-        let length = storage.length
-        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
-        let valid = matches.filter { NSMaxRange($0) <= length }
-        for range in valid {
-            layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.35), forCharacterRange: range)
-        }
+    /// Temporary background colors (the JSON colors stay): the node picked in the tree in the accent color, find
+    /// occurrences in yellow and the current one in orange. A node or an occurrence is scrolled to when its
+    /// navigation counter changes, not when the text is edited.
+    func setHighlights(_ matches: [NSRange], current: Int?, navigation: Int, revealed: NSRange?, revealNavigation: Int) {
+        guard matches != appliedFindMatches || current != appliedCurrentMatch || navigation != appliedNavigation
+                || revealed != appliedRevealed || revealNavigation != appliedRevealNavigation else { return }
+        let findNavigated = navigation != appliedNavigation
+        let revealNavigated = revealNavigation != appliedRevealNavigation
         appliedFindMatches = matches
         appliedCurrentMatch = current
-        guard let current, matches.indices.contains(current), NSMaxRange(matches[current]) <= length else { return }
-        let range = matches[current]
-        layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.systemOrange.withAlphaComponent(0.55), forCharacterRange: range)
-        if navigated {
-            textView.setSelectedRange(range)
-            textView.scrollRangeToVisible(range)
-            textView.showFindIndicator(for: range)
+        appliedNavigation = navigation
+        appliedRevealed = revealed
+        appliedRevealNavigation = revealNavigation
+
+        let length = storage.length
+        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+        let revealedRange = revealed.flatMap { NSMaxRange($0) <= length ? $0 : nil }
+        if let revealedRange {
+            layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.22), forCharacterRange: revealedRange)
+        }
+        for range in matches where NSMaxRange(range) <= length {
+            layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.35), forCharacterRange: range)
+        }
+        var currentRange: NSRange?
+        if let current, matches.indices.contains(current), NSMaxRange(matches[current]) <= length {
+            currentRange = matches[current]
+            layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.systemOrange.withAlphaComponent(0.55), forCharacterRange: matches[current])
+        }
+
+        if revealNavigated, let revealedRange {
+            // Caret at the start of the node; a long node is scrolled to its beginning.
+            textView.setSelectedRange(NSRange(location: revealedRange.location, length: 0))
+            textView.scrollRangeToVisible(NSRange(location: revealedRange.location, length: min(revealedRange.length, 300)))
+            textView.showFindIndicator(for: NSRange(location: revealedRange.location, length: min(revealedRange.length, 2_000)))
+        } else if findNavigated, let currentRange {
+            textView.setSelectedRange(currentRange)
+            textView.scrollRangeToVisible(currentRange)
+            textView.showFindIndicator(for: currentRange)
         }
     }
 
