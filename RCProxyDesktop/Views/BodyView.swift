@@ -32,6 +32,11 @@ struct BodyView: View {
 
     @State private var content: BodyContent?
     @State private var tree = JSONTreeModel()
+    /// Find bar (⌘F): occurrences highlighted in the displayed pane.
+    @State private var find = FindModel()
+    @FocusState private var isFindFieldFocused: Bool
+    /// Identifies this document for ⌘F when several are on screen.
+    @State private var findTargetID = UUID()
     /// Editable text only: where it stops being valid JSON.
     @State private var problem: JSONSyntax.Problem?
     @AppStorage("body.mode") private var readingMode: Mode = .tree
@@ -62,6 +67,10 @@ struct BodyView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if find.isActive, showsFind {
+                FindBar(find: find, scopes: [findScope], isFocused: $isFindFieldFocused)
+                Divider()
+            }
             if let text = editableText {
                 editor(text)
             } else if let content {
@@ -74,6 +83,50 @@ struct BodyView: View {
         .task(id: taskIdentity) {
             await load()
         }
+        .onAppear { find.attach(tree) }
+        .onHover { inside in
+            if inside { FindTarget.shared.current = findTargetID }
+        }
+        .onDisappear {
+            if FindTarget.shared.current == findTargetID { FindTarget.shared.current = nil }
+        }
+        .onChange(of: findScope, initial: true) { _, scope in find.setScope(scope) }
+        .onChange(of: identity) { find.stop() }
+    }
+
+    // MARK: Find
+
+    /// The pane displayed is the one searched.
+    private var findScope: FindModel.Scope {
+        mode.wrappedValue == .tree && showsTreeControls ? .tree : .text
+    }
+
+    /// Text to search: the one displayed in the text pane.
+    private var searchableText: String {
+        if let text = editableText { return text.wrappedValue }
+        switch content {
+        case .json(_, let text), .text(let text): return text
+        default: return ""
+        }
+    }
+
+    /// Something to search: text or JSON (not an image, binary data or an empty body).
+    private var showsFind: Bool {
+        if editableText != nil { return true }
+        switch content {
+        case .json, .text: return true
+        default: return false
+        }
+    }
+
+    private func openFind() {
+        find.start()
+        isFindFieldFocused = true
+    }
+
+    private func textView(_ view: CodeTextView) -> CodeTextView {
+        view.findHighlights(find.isActive ? find.textMatches : [], current: find.isActive ? find.textMatchIndex : nil,
+                            navigation: find.textNavigation)
     }
 
     // MARK: Reading
@@ -87,14 +140,14 @@ struct BodyView: View {
             toolbar(isJSON: true)
             Divider()
             if readingMode == .tree {
-                JSONTreeView(tree: tree)
+                JSONTreeView(tree: tree, focusedNode: find.isActive ? find.focusedTreeNode : nil)
             } else {
-                CodeTextView(text: text)
+                textView(CodeTextView(text: text))
             }
         case .text(let text):
             toolbar(isJSON: false)
             Divider()
-            CodeTextView(text: text, highlightsJSON: false)
+            textView(CodeTextView(text: text, highlightsJSON: false))
         case .image(let imageData):
             toolbar(isJSON: false)
             Divider()
@@ -117,9 +170,9 @@ struct BodyView: View {
         toolbar(isJSON: true)
         Divider()
         if editingMode == .text {
-            CodeTextView(text: text, errorLine: problem?.line)
+            textView(CodeTextView(text: text, errorLine: problem?.line))
         } else if case .json = content {
-            JSONTreeView(tree: tree)
+            JSONTreeView(tree: tree, focusedNode: find.isActive ? find.focusedTreeNode : nil)
         } else if let problem {
             ContentUnavailableView {
                 Label("Invalid JSON", systemImage: "exclamationmark.triangle")
@@ -168,13 +221,8 @@ struct BodyView: View {
                 .labelsHidden()
                 .fixedSize()
 
-                // Nothing to search or expand while the text being edited is not valid JSON.
+                // Nothing to expand while the text being edited is not valid JSON.
                 if mode.wrappedValue == .tree, showsTreeControls {
-                    @Bindable var tree = tree
-                    TextField("Find in JSON", text: $tree.filter, prompt: Text("Find in JSON"))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: editableText == nil ? 220 : 170)
-
                     Button {
                         tree.expandAll()
                     } label: {
@@ -191,6 +239,10 @@ struct BodyView: View {
                     .help("Collapse all")
                     .disabled(tree.isFiltering)
                 }
+            }
+
+            if showsFind {
+                FindButtons(find: find, takesShortcuts: FindTarget.shared.takesShortcuts(findTargetID), open: openFind)
             }
 
             Spacer(minLength: 0)
@@ -253,6 +305,7 @@ struct BodyView: View {
                 tree.load(nodes)
             }
             content = decoded
+            find.documentDidChange(text: searchableText)
 
         case .editable(let binding):
             let text = binding.wrappedValue
@@ -274,6 +327,7 @@ struct BodyView: View {
             }
             content = decoded
             self.problem = problem
+            find.documentDidChange(text: searchableText)
         }
     }
 

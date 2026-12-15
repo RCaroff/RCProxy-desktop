@@ -14,18 +14,33 @@ import RCProxyCore
 struct JSONTreeView: View {
 
     let tree: JSONTreeModel
+    /// Node to select and scroll to (current occurrence of the find bar).
+    var focusedNode: Int? = nil
     @State private var selection: Int?
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list
+                .onChange(of: focusedNode) { _, node in
+                    guard let node else { return }
+                    selection = node
+                    withAnimation(.easeInOut(duration: 0.15)) { proxy.scrollTo(node, anchor: .center) }
+                }
+        }
+    }
+
+    private var list: some View {
         List(selection: $selection) {
             ForEach(tree.rows, id: \.self) { identifier in
                 if let node = tree.node(identifier) {
-                    JSONRow(node: node, isExpanded: tree.isExpanded(identifier)) { recursive in
+                    JSONRow(node: node, isExpanded: tree.isExpanded(identifier), highlight: tree.highlightQuery,
+                               isCurrentMatch: identifier == focusedNode) { recursive in
                         tree.toggle(identifier, recursive: recursive)
                     }
                     .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 8))
                     .listRowSeparator(.hidden)
                     .tag(identifier)
+                    .id(identifier)
                 }
             }
         }
@@ -86,6 +101,9 @@ struct JSONTreeView: View {
 private struct JSONRow: View {
     let node: JSONNode
     let isExpanded: Bool
+    /// Lowercased text to highlight in the key and the value (find bar); empty for none.
+    var highlight = ""
+    var isCurrentMatch = false
     /// The parameter tells whether the whole subtree should follow.
     let toggle: (Bool) -> Void
 
@@ -118,13 +136,14 @@ private struct JSONRow: View {
 
             Spacer(minLength: 0)
         }
+        .background(isCurrentMatch ? Color.orange.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 3))
         .help(tooltip)
     }
 
     private var label: Text {
         var text = Text("")
         if let key = node.key {
-            text = Text(JSONValue.quoted(key)).foregroundStyle(.primary) + Text(": ").foregroundStyle(.secondary)
+            text = marked(RCProxyCore.JSONValue.quoted(key), color: .primary) + Text(": ").foregroundStyle(.secondary)
         } else if let index = node.index {
             text = Text("\(index)").foregroundStyle(.tertiary) + Text(": ").foregroundStyle(.secondary)
         }
@@ -140,12 +159,30 @@ private struct JSONRow: View {
             return Text(elements.isEmpty ? "[]" : "[ \(elements.count) \(elements.count == 1 ? "item" : "items") ]")
                 .foregroundStyle(.secondary)
         case .string:
-            return Text(node.value.displayText).foregroundStyle(Color.green)
+            return marked(node.value.displayText, color: .green)
         case .number:
-            return Text(node.value.displayText).foregroundStyle(Color.orange)
+            return marked(node.value.displayText, color: .orange)
         case .bool, .null:
-            return Text(node.value.displayText).foregroundStyle(Color.purple)
+            return marked(node.value.displayText, color: .purple)
         }
+    }
+
+    /// The text in its color, with the occurrences of the find bar's query on a yellow background.
+    private func marked(_ string: String, color: Color) -> Text {
+        var attributed = AttributedString(string)
+        attributed.foregroundColor = color
+        if !highlight.isEmpty {
+            var searchStart = string.startIndex
+            while searchStart < string.endIndex,
+                  let range = string.range(of: highlight, options: .caseInsensitive, range: searchStart..<string.endIndex) {
+                if let lower = AttributedString.Index(range.lowerBound, within: attributed),
+                   let upper = AttributedString.Index(range.upperBound, within: attributed) {
+                    attributed[lower..<upper].backgroundColor = Color.yellow.opacity(0.45)
+                }
+                searchStart = range.upperBound
+            }
+        }
+        return Text(attributed)
     }
 
     /// Long strings are truncated in the tree: show them entirely on hover.

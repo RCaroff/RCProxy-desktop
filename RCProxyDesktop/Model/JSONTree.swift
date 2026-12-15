@@ -16,7 +16,7 @@ struct JSONNode: Identifiable, Sendable {
     let key: String?
     /// The position of an array element.
     let index: Int?
-    let value: JSONValue
+    let value: RCProxyCore.JSONValue
     let parent: Int?
     /// Identifier following the last descendant of the node.
     fileprivate(set) var subtreeEnd: Int
@@ -24,10 +24,10 @@ struct JSONNode: Identifiable, Sendable {
     var isExpandable: Bool { value.childCount > 0 }
 
     /// Flattens a document in display order. The root container itself is not listed: its children are.
-    static func flatten(_ root: JSONValue) -> [JSONNode] {
+    static func flatten(_ root: RCProxyCore.JSONValue) -> [JSONNode] {
         var nodes: [JSONNode] = []
 
-        func visit(_ value: JSONValue, key: String?, index: Int?, depth: Int, parent: Int?) {
+        func visit(_ value: RCProxyCore.JSONValue, key: String?, index: Int?, depth: Int, parent: Int?) {
             let id = nodes.count
             nodes.append(JSONNode(id: id, depth: depth, key: key, index: index, value: value, parent: parent, subtreeEnd: id + 1))
             switch value {
@@ -67,7 +67,7 @@ struct JSONNode: Identifiable, Sendable {
         while let node = current {
             if let key = node.key {
                 let isIdentifier = !key.isEmpty && key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
-                components.append(isIdentifier ? ".\(key)" : "[\(JSONValue.quoted(key))]")
+                components.append(isIdentifier ? ".\(key)" : "[\(RCProxyCore.JSONValue.quoted(key))]")
             } else if let index = node.index {
                 components.append("[\(index)]")
             }
@@ -108,6 +108,7 @@ final class JSONTreeModel {
 
     func load(_ nodes: [JSONNode]) {
         self.nodes = nodes
+        matchIDs = highlightQuery.isEmpty ? [] : nodes.filter { $0.matches(highlightQuery) }.map(\.id)
         // Small documents are shown entirely; bigger ones start with their first level only.
         expanded = nodes.count <= 200 ? Set(nodes.filter(\.isExpandable).map(\.id)) : []
         rebuildRows()
@@ -135,6 +136,31 @@ final class JSONTreeModel {
             expanded.subtract(targets)
         }
         rebuildRows()
+    }
+
+    // MARK: Find (highlights instead of filtering)
+
+    /// Lowercased query of the find bar; empty when it is closed.
+    private(set) var highlightQuery = ""
+    /// Nodes matching `highlightQuery`, in document order.
+    private(set) var matchIDs: [Int] = []
+
+    func setHighlightQuery(_ query: String) {
+        let query = query.trimmingCharacters(in: .whitespaces).lowercased()
+        highlightQuery = query
+        matchIDs = query.isEmpty ? [] : nodes.filter { $0.matches(query) }.map(\.id)
+    }
+
+    /// Expands the ancestors of a node so that it is displayed.
+    func reveal(_ id: Int) {
+        guard var parent = node(id)?.parent else { return }
+        var changed = false
+        while true {
+            if expanded.insert(parent).inserted { changed = true }
+            guard let next = nodes[parent].parent else { break }
+            parent = next
+        }
+        if changed { rebuildRows() }
     }
 
     func expandAll() {

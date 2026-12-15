@@ -16,6 +16,13 @@ struct CodeTextView: NSViewRepresentable {
     private let highlightsJSON: Bool
     /// 1-based line to point out in the gutter (where the JSON stops being valid).
     private let errorLine: Int?
+    /// Occurrences to highlight (custom find bar); the current one is selected and scrolled to.
+    private var findMatches: [NSRange] = []
+    private var currentFindMatch: Int?
+    /// Changes when the find bar moves to an occurrence: only then is it selected and scrolled to (not while typing).
+    private var findNavigation = 0
+    /// The standard find bar (⌘F) of the text view; off when the screen has its own.
+    private var usesNativeFindBar = true
 
     /// Read-only text.
     init(text: String, highlightsJSON: Bool = true) {
@@ -33,6 +40,16 @@ struct CodeTextView: NSViewRepresentable {
         self.errorLine = errorLine
     }
 
+    /// Highlights occurrences found by a find bar of the screen, which replaces the text view's own.
+    func findHighlights(_ matches: [NSRange], current: Int?, navigation: Int) -> CodeTextView {
+        var copy = self
+        copy.findMatches = matches
+        copy.currentFindMatch = current
+        copy.findNavigation = navigation
+        copy.usesNativeFindBar = false
+        return copy
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -46,6 +63,8 @@ struct CodeTextView: NSViewRepresentable {
         view.highlightsJSON = highlightsJSON
         view.setText(text)
         view.errorLine = errorLine
+        view.textView.usesFindBar = usesNativeFindBar
+        view.setFindHighlights(findMatches, current: currentFindMatch, navigation: findNavigation)
         return view
     }
 
@@ -66,6 +85,8 @@ struct CodeTextView: NSViewRepresentable {
             view.setText(text)
         }
         view.errorLine = errorLine
+        view.textView.usesFindBar = usesNativeFindBar
+        view.setFindHighlights(findMatches, current: currentFindMatch, navigation: findNavigation)
     }
 
     /// Asks the editors to hand what was typed over to their bindings now, rather than after the pause.
@@ -260,6 +281,36 @@ final class CodeEditorView: NSView {
 
     @objc private func textGeometryDidChange() {
         gutter.needsDisplay = true
+    }
+
+    // MARK: Find highlights
+
+    private var appliedFindMatches: [NSRange] = []
+    private var appliedCurrentMatch: Int?
+    private var appliedNavigation = 0
+
+    /// Occurrences on a yellow background (temporary attributes: the JSON colors stay), the current one in orange,
+    /// selected and scrolled to when it changes.
+    func setFindHighlights(_ matches: [NSRange], current: Int?, navigation: Int) {
+        guard matches != appliedFindMatches || current != appliedCurrentMatch || navigation != appliedNavigation else { return }
+        let navigated = navigation != appliedNavigation
+        appliedNavigation = navigation
+        let length = storage.length
+        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+        let valid = matches.filter { NSMaxRange($0) <= length }
+        for range in valid {
+            layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.35), forCharacterRange: range)
+        }
+        appliedFindMatches = matches
+        appliedCurrentMatch = current
+        guard let current, matches.indices.contains(current), NSMaxRange(matches[current]) <= length else { return }
+        let range = matches[current]
+        layoutManager.addTemporaryAttribute(.backgroundColor, value: NSColor.systemOrange.withAlphaComponent(0.55), forCharacterRange: range)
+        if navigated {
+            textView.setSelectedRange(range)
+            textView.scrollRangeToVisible(range)
+            textView.showFindIndicator(for: range)
+        }
     }
 
     /// Replaces the whole text (new body, or text changed from outside of the view).
